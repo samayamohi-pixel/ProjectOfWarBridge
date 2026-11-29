@@ -20,7 +20,9 @@ python seed_demo.py
 python app.py
 ```
 
-Vite proxies `/api` requests to `http://127.0.0.1:5000`. The known fallback key is available only in explicit development mode. Never use it in a deployment.
+The browser talks to the Flask backend through `/api/...`; it never connects to SQLite or PostgreSQL directly. During local development, Vite proxies `/api` requests to `http://127.0.0.1:5000`, so leave `VITE_API_BASE_URL` empty. Start the frontend and backend in separate terminals. The known fallback key is available only in explicit development mode. Never use it in a deployment.
+
+For a separately deployed frontend, set `VITE_API_BASE_URL` to the backend's HTTP(S) origin, for example `https://api.example.com`. Do not put `DATABASE_URL`, `WARBRIDGE_DB`, a PostgreSQL connection string, or any database credential in a `VITE_*` variable because Vite exposes those values to the browser. Configure the backend's `CORS_ALLOWED_ORIGINS` with the exact frontend origin and use `SESSION_COOKIE_SAMESITE=None` only with HTTPS when the frontend and backend are on different sites.
 
 `seed_demo.py` creates fictional sample records for the full walkthrough: a displaced user with pending and completed requests, an NGO with public listings, a host with an incoming stay request, a pending NGO and listing for admin review, a private SOS queue entry, and an open report. It prints a randomly generated temporary password on the first run; use it with any listed demo account. The seed command is restricted to explicit development mode, and rerunning it leaves existing records unchanged. Keep this isolated demo database separate from any real-user data.
 
