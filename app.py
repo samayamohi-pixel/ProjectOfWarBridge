@@ -1035,15 +1035,16 @@ def login():
         return jsonify({"error": "Choose a valid WarBridge account role"}), 400
     if not identity or not password:
         return jsonify({"error": "Name and password are required"}), 400
-    demo_account_filter = (
-        "" if APP_ENV in ("development", "test")
-        else " AND LOWER(email) NOT LIKE '%@warbridge.local'"
-    )
+    demo_account_filter = ""
+    demo_account_params = ()
+    if APP_ENV not in ("development", "test"):
+        demo_account_filter = " AND LOWER(email) NOT LIKE ?"
+        demo_account_params = ("%@warbridge.local",)
     users = get_db().execute(
         """SELECT * FROM users
            WHERE role=? AND (LOWER(name)=? OR LOWER(email)=?)"""
         + demo_account_filter,
-        (role, identity, identity),
+        (role, identity, identity) + demo_account_params,
     ).fetchall()
     matches = [user for user in users if check_password_hash(user["password_hash"], password)]
     if len(matches) > 1:
