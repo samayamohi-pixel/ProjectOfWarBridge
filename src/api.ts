@@ -1,33 +1,10 @@
+import { resolveApiBaseUrl } from './apiBaseUrl'
+
 let csrfToken: string | null = null
-
-function resolveApiBaseUrl() {
-  const configuredUrl = (import.meta.env.VITE_API_BASE_URL ?? '').trim()
-  if (!configuredUrl) return ''
-
-  let parsedUrl: URL
-  try {
-    parsedUrl = new URL(configuredUrl)
-  } catch {
-    throw new Error('VITE_API_BASE_URL must be an HTTP(S) backend URL, not a database URL')
-  }
-
-  if (
-    !['http:', 'https:'].includes(parsedUrl.protocol) ||
-    parsedUrl.username ||
-    parsedUrl.password ||
-    parsedUrl.pathname !== '/' ||
-    parsedUrl.search ||
-    parsedUrl.hash
-  ) {
-    throw new Error('VITE_API_BASE_URL must be an HTTP(S) backend origin, not a database URL')
-  }
-
-  return parsedUrl.origin
-}
 
 // This is the backend origin only. Database URLs belong exclusively in the
 // Flask environment and must never be exposed through Vite's VITE_* variables.
-const API_BASE_URL = resolveApiBaseUrl()
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
 const apiUrl = (path: string) => `${API_BASE_URL}${path}`
 
