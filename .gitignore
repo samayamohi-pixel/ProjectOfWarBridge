@@ -4,6 +4,7 @@ build/
 /playwright-report/
 /test-results/
 .cache/
+# Local environment files; keep the safe template as the only tracked exception.
 .env*
 !.env.example
 .vite/

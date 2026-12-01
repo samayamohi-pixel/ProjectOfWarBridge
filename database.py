@@ -254,6 +254,10 @@ elif APP_ENV == "development":
     ) or os.getenv("DATABASE_URL")
 else:
     DATABASE_URL = os.getenv("WARBRIDGE_DATABASE_URL") or os.getenv("DATABASE_URL")
+    if not DATABASE_URL:
+        raise RuntimeError(
+            "WARBRIDGE_DATABASE_URL or DATABASE_URL must be configured outside development and test modes"
+        )
 
 if DATABASE_URL:
     DATABASE_URL = _normalize_postgres_url(DATABASE_URL)

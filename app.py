@@ -510,7 +510,7 @@ def setup():
     g.request_id = request_id
     g.request_started_at = time.perf_counter()
     g.request_id_context_token = REQUEST_ID_CONTEXT.set(request_id)
-    if request.endpoint not in ("health_live", "health_ready"):
+    if request.endpoint not in ("root", "health_live", "health_ready"):
         init_db()
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
@@ -839,6 +839,15 @@ def health_live():
     })
 
 
+@app.get("/")
+def root():
+    return jsonify({
+        "service": "WarBridge API",
+        "status": "ok",
+        "health": "/api/health/live",
+    })
+
+
 @app.get("/api/health/ready")
 def health_ready():
     try:
@@ -1026,9 +1035,14 @@ def login():
         return jsonify({"error": "Choose a valid WarBridge account role"}), 400
     if not identity or not password:
         return jsonify({"error": "Name and password are required"}), 400
+    demo_account_filter = (
+        "" if APP_ENV in ("development", "test")
+        else " AND LOWER(email) NOT LIKE '%@warbridge.local'"
+    )
     users = get_db().execute(
         """SELECT * FROM users
-           WHERE role=? AND (LOWER(name)=? OR LOWER(email)=?)""",
+           WHERE role=? AND (LOWER(name)=? OR LOWER(email)=?)"""
+        + demo_account_filter,
         (role, identity, identity),
     ).fetchall()
     matches = [user for user in users if check_password_hash(user["password_hash"], password)]

@@ -1,8 +1,11 @@
+import os
 import secrets
 
 from werkzeug.security import generate_password_hash
 
-from app import APP_ENV, app, get_db, init_db, utcnow
+APP_ENV = os.getenv("WARBRIDGE_ENV", "production").strip().lower()
+if __name__ == "__main__" and APP_ENV != "development":
+    raise SystemExit("Demo data can only be seeded when WARBRIDGE_ENV=development.")
 
 
 DEMO_USERS = (
@@ -17,6 +20,8 @@ DEMO_USERS = (
 def seed_demo_data():
     if APP_ENV != "development":
         raise SystemExit("Demo data can only be seeded when WARBRIDGE_ENV=development.")
+
+    from app import app, get_db, init_db, utcnow
 
     with app.app_context():
         init_db()

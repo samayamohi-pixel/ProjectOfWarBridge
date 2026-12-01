@@ -195,6 +195,7 @@ export default function App() {
   const [blockedListings, setBlockedListings] = useState<{ id: number; listing_type: string; label: string; owner_name: string }[]>([])
   const [adminAnalytics, setAdminAnalytics] = useState<AdminAnalyticsState>({ status: 'loading' })
   const modalRef = useRef<HTMLElement>(null)
+  const toastTimeoutRef = useRef<number | null>(null)
   useEffect(() => {
     if (!modal) return
     const previousFocus = document.activeElement as HTMLElement | null
@@ -223,7 +224,17 @@ export default function App() {
       previousFocus?.focus()
     }
   }, [modal])
-  const notify = (message: string) => { setToast(t(message)); window.setTimeout(() => setToast(''), 4500) }
+  useEffect(() => () => {
+    if (toastTimeoutRef.current !== null) window.clearTimeout(toastTimeoutRef.current)
+  }, [])
+  const notify = (message: string) => {
+    if (toastTimeoutRef.current !== null) window.clearTimeout(toastTimeoutRef.current)
+    setToast(t(message))
+    toastTimeoutRef.current = window.setTimeout(() => {
+      setToast('')
+      toastTimeoutRef.current = null
+    }, 4500)
+  }
   const loadAdminAnalytics = () => {
     setAdminAnalytics({ status: 'loading' })
     void api.get<AdminAnalytics>('/api/admin/analytics')
@@ -833,7 +844,7 @@ export default function App() {
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a Displaced user before requesting help.'))
       }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{apiShelters.filter(s => s.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || s.women_safe)).length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
       {modal === 'accommodations' && <><h2 id="modal-title">{t("Host stays")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a host accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label></div><div className="listing-list">{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified host")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a displaced person before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).length === 0 && <p className="empty-state">{t("No verified host stays are currently available.")}</p>}</div></>}
-      {modal === 'sos' && <><div className="emergency-heading"><Icon name="alert" size={30}/><h2 id="modal-title">{t("Emergency SOS")}</h2></div><p className="emergency-warning">{t("In immediate danger? Call")}{' '}<a href="tel:112">{t("112")}</a> {' '}{t("now.")}<br/>{t("WarBridge cannot guarantee an emergency response.")}</p><p className="modal-intro">{t("Submitting SOS creates a rate-limited request for a verified NGO. It does not replace emergency services.")}</p><form className="modal-form" onSubmit={event => {
+      {modal === 'sos' && <><div className="emergency-heading"><Icon name="alert" size={30}/><h2 id="modal-title">{t("Emergency SOS")}</h2></div><p className="emergency-warning">{t("In immediate danger? Call")}{' '}<a href="tel:112">{t("112")}</a> {' '}{t("now.")}<br/>{t("WarBridge is not a replacement for local emergency services. Call local emergency services when appropriate.")}</p><p className="modal-intro">{t("SOS response depends on real staffing and notification configuration. Submitting SOS creates a rate-limited request for a verified NGO.")}</p><form className="modal-form" onSubmit={event => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
         void api.post('/api/sos', { name: form.get('name'), phone: form.get('phone'), location: form.get('location'), website: form.get('website') })
@@ -919,7 +930,7 @@ export default function App() {
           notify('You have signed out.')
         }).catch(error => notify(error instanceof Error ? error.message : 'Could not sign out.'))
       }}><Icon name="logout" size={15}/> {' '}{t("Sign out")}</button>}</>}
-      {(modal === 'about' || modal === 'donate') && <><h2 id="modal-title">{modal === 'donate' ? t("Together, we can rebuild.") : t("A bridge. Never a gatekeeper.")}</h2><p className="modal-intro">{t("WarBridge connects people in need with shelters, food, healthcare and verified humans who can help.")}</p><div className="about-values"><div><Icon name="shield" size={26}/><h3>{t("Safety comes first")}</h3><p>{t("Exact addresses stay private until a request is accepted by a verified partner.")}</p></div><div><Icon name="people" size={26}/><h3>{t("People make decisions")}</h3><p>{t("NGOs, hosts and shelters make every access decision. The app helps coordinate.")}</p></div><div><Icon name="heart" size={26}/><h3>{t("Help without barriers")}</h3><p>{t("Emergency helplines and verified public resources are available without an account.")}</p></div></div><div className="privacy-note">{t("For immediate help in India, call 112.")}</div></>}
+      {(modal === 'about' || modal === 'donate') && <><h2 id="modal-title">{modal === 'donate' ? t("Together, we can rebuild.") : t("A bridge. Never a gatekeeper.")}</h2><p className="modal-intro">{t("WarBridge connects people in need with shelters, food, healthcare and verified humans who can help.")}</p><div className="about-values"><div><Icon name="shield" size={26}/><h3>{t("Safety comes first")}</h3><p>{t("Exact addresses stay private until a request is accepted by a verified partner.")}</p></div><div><Icon name="people" size={26}/><h3>{t("People make decisions")}</h3><p>{t("NGOs, hosts and shelters make every access decision. The app helps coordinate.")}</p></div><div><Icon name="heart" size={26}/><h3>{t("Help without barriers")}</h3><p>{t("Emergency helplines and verified public resources are available without an account.")}</p></div></div><div className="privacy-note">{t("For immediate help in India, call 112.")}</div>{modal === 'about' && <><div className="privacy-note">{t("Privacy policy placeholder: Before launch, publish a reviewed policy explaining data collection, purpose, access, retention, user requests and an incident contact. SOS names, phone numbers, locations and messages are sensitive and must be restricted to authorized responders.")}</div><div className="privacy-note">{t("Terms of use placeholder: WarBridge is a coordination tool, not an emergency service. Contact local emergency services when appropriate. Listings and responses depend on partner accuracy, configured notifications and real staffing.")}</div></>}</>}
     </section></div>}
   </main></div>
 }

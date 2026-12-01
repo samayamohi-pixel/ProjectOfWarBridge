@@ -17,6 +17,26 @@ from psycopg.rows import dict_row
 
 
 class DatabaseSafetyTests(unittest.TestCase):
+    def test_production_requires_a_postgresql_url(self):
+        env = os.environ.copy()
+        for key in (
+            "WARBRIDGE_TEST_DATABASE_URL",
+            "WARBRIDGE_DATABASE_URL",
+            "DATABASE_URL",
+        ):
+            env.pop(key, None)
+        env.update(WARBRIDGE_ENV="production")
+        result = subprocess.run(
+            [sys.executable, "-c", "import database"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be configured", result.stderr)
+
     def test_test_database_rejects_production_url_alias(self):
         env = os.environ.copy()
         for key in (

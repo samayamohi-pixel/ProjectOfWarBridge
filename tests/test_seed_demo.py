@@ -17,7 +17,8 @@ class DemoSeedTests(unittest.TestCase):
         env.update(
             WARBRIDGE_ENV=environment,
             WARBRIDGE_DB=str(database),
-            SECRET_KEY="demo-seed-test-secret",
+            SECRET_KEY="demo-seed-test-secret-0123456789abcdef0123456789",
+            HTTPS_ONLY="1",
         )
         return subprocess.run(
             [sys.executable, str(SEED_SCRIPT)],
@@ -62,11 +63,13 @@ class DemoSeedTests(unittest.TestCase):
 
     def test_seed_requires_explicit_development_mode(self):
         with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "should-not-exist.sqlite3"
-            result = self.run_seed(database, environment="test")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("only be seeded", result.stderr)
-            self.assertFalse(database.exists())
+            for environment in ("test", "production"):
+                with self.subTest(environment=environment):
+                    database = Path(directory) / f"{environment}.sqlite3"
+                    result = self.run_seed(database, environment=environment)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("only be seeded", result.stderr)
+                    self.assertFalse(database.exists())
 
 
 if __name__ == "__main__":

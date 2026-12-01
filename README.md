@@ -1,6 +1,16 @@
 # WarBridge
 
-A responsive React + Vite frontend with a Flask backend implementing the WarBridge workflow. SQLite is the default for local demos; PostgreSQL is supported for hosted deployments.
+A responsive React + Vite frontend with a Flask backend implementing the WarBridge workflow. SQLite is available only for explicit local development and tests; production requires PostgreSQL.
+
+## Current deployment
+
+- Canonical frontend: <https://project-of-war-bridge.vercel.app>
+- Backend API: <https://projectofwarbridge-1.onrender.com>
+- Database: Render PostgreSQL
+- Vercel variable: `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`
+- Render CORS origin: `https://project-of-war-bridge.vercel.app`
+
+`warbridge.vercel.app` currently serves an older, separate static preview containing fictional listings and sample/preview labels. Do not delete, disconnect, or redirect that Vercel project/domain without reviewing ownership and receiving explicit approval. The `project-of-war-bridge.vercel.app` domain is canonical.
 
 ## Run locally
 
@@ -24,7 +34,7 @@ The browser talks to the Flask backend through `/api/...`; it never connects to 
 
 For a separately deployed frontend, set `VITE_API_BASE_URL` to the backend's HTTP(S) origin, for example `https://api.example.com`. Do not put `DATABASE_URL`, `WARBRIDGE_DB`, a PostgreSQL connection string, or any database credential in a `VITE_*` variable because Vite exposes those values to the browser. Configure the backend's `CORS_ALLOWED_ORIGINS` with the exact frontend origin and use `SESSION_COOKIE_SAMESITE=None` only with HTTPS when the frontend and backend are on different sites.
 
-`seed_demo.py` creates fictional sample records for the full walkthrough: a displaced user with pending and completed requests, an NGO with public listings, a host with an incoming stay request, a pending NGO and listing for admin review, a private SOS queue entry, and an open report. It prints a randomly generated temporary password on the first run; use it with any listed demo account. The seed command is restricted to explicit development mode, and rerunning it leaves existing records unchanged. Keep this isolated demo database separate from any real-user data.
+`seed_demo.py` creates fictional sample records for the full walkthrough: demo resident, NGO, host and administrator accounts; pending/completed requests; public and pending listings; a private SOS queue entry; an alert; and an open report. The generated temporary password is for local development only. The command exits before connecting to a database unless `WARBRIDGE_ENV=development`, and demo accounts using `@warbridge.local` cannot sign in outside development/test. Rerunning it leaves existing records unchanged. Never run it against production. Existing records are not automatically removed; obtain a verified backup and explicit approval before any demo-data deletion.
 
 Create the first administrator account with:
 
@@ -48,12 +58,13 @@ Displaced people, hosts, and NGOs can register through the sign-in form. Host an
 - Alert create/edit/archive with expiry and type management; `POST /api/ratings` and `GET /api/ratings/mine` for completed shelter/host requests
 - Admin verification, listing moderation, reports, SOS monitoring, audit log, and Admin-only analytics via `GET /api/admin/analytics`
 - Health checks: `GET /api/health/live`, `GET /api/health/ready`; internal metrics: `GET /api/internal/metrics`
+- API information: `GET /`
 
 Mutating API requests require the CSRF token from `GET /api/csrf`.
 
 ## Production
 
-Production startup requires a private `SECRET_KEY` of at least 32 characters and `HTTPS_ONLY=1`. Session cookies are secure outside development/test. Run behind HTTPS termination with Gunicorn; do not use `python app.py` in production. If a trusted reverse proxy forwards client IP headers, set `TRUSTED_PROXY_COUNT` to the exact number of trusted proxy hops; forwarded headers are not trusted by default.
+Production startup requires a private `SECRET_KEY` of at least 32 characters, `HTTPS_ONLY=1`, and a PostgreSQL URL. SQLite is rejected outside development/test. Session cookies are secure outside development/test. Run behind HTTPS termination with Gunicorn; do not use `python app.py` in production. If a trusted reverse proxy forwards client IP headers, set `TRUSTED_PROXY_COUNT` to the exact number of trusted proxy hops; forwarded headers are not trusted by default.
 
 ```bash
 WARBRIDGE_ENV=production SECRET_KEY="<private-random-value>" HTTPS_ONLY=1 gunicorn --workers 2 --bind 127.0.0.1:5000 app:app
@@ -73,12 +84,12 @@ $env:WARBRIDGE_DB = ".\warbridge-demo.db"
 
 # Or PostgreSQL
 $env:WARBRIDGE_ENV = "development"
-$env:WARBRIDGE_DEVELOPMENT_DATABASE_URL = "postgresql://warbridge:password@localhost:5432/warbridge_dev"
+$env:WARBRIDGE_DEVELOPMENT_DATABASE_URL = "postgresql://localhost:5432/warbridge_dev"
 $env:WARBRIDGE_DB_POOL_SIZE = "5"
 $env:WARBRIDGE_DB_CONNECTION_TIMEOUT = "10"
 ```
 
-In production, set `WARBRIDGE_DATABASE_URL` (or `DATABASE_URL`) to the PostgreSQL URL. In tests, only `WARBRIDGE_TEST_DATABASE_URL` is used for PostgreSQL, and it is rejected if it matches the production URL. Without a PostgreSQL URL, the app uses SQLite at `WARBRIDGE_DB` or `warbridge.db`.
+In production, set `WARBRIDGE_DATABASE_URL` (or server-side `DATABASE_URL`) to the PostgreSQL URL. Keep it only in Render's private backend environment; it must never be set in Vercel or a `VITE_*` variable. In tests, only `WARBRIDGE_TEST_DATABASE_URL` is used for PostgreSQL, and it is rejected if it matches the production URL. SQLite at `WARBRIDGE_DB` is allowed only in explicit development/test mode.
 
 ### Local PostgreSQL integration tests
 
@@ -113,7 +124,7 @@ To preserve records when moving an existing SQLite demo database to a new, empty
 $env:WARBRIDGE_ENV = "production"
 $env:SECRET_KEY = "<private-random-value-at-least-32-characters>"
 $env:HTTPS_ONLY = "1"
-$env:WARBRIDGE_DATABASE_URL = "postgresql://warbridge:password@localhost:5432/warbridge"
+$env:WARBRIDGE_DATABASE_URL = "postgresql://localhost:5432/warbridge"
 python migrate_sqlite_to_postgres.py --source .\warbridge-demo.db
 ```
 
@@ -126,6 +137,8 @@ The backup utility creates timestamped SQLite snapshots, runs `PRAGMA integrity_
 Configure the backup location, log file, and retention. Retention keeps backups within the configured age plus the newest configured count (defaults: 30 days and 14 files):
 
 ```powershell
+$env:WARBRIDGE_ENV = "development"
+$env:WARBRIDGE_DB = ".\warbridge.db"
 $env:WARBRIDGE_BACKUP_DIR = "D:\secure-backups"
 $env:WARBRIDGE_BACKUP_RETENTION_DAYS = "30"
 $env:WARBRIDGE_BACKUP_RETENTION_COUNT = "14"
@@ -142,6 +155,8 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 Backup commands emit structured JSON logs to the console and to `warbridge-backup.log` in the backup directory; override the file location with `WARBRIDGE_BACKUP_LOG`. To test an archive without changing the live database, run:
 
 ```powershell
+$env:WARBRIDGE_ENV = "development"
+$env:WARBRIDGE_DB = ".\warbridge.db"
 python db_backup.py verify --input D:\secure-backups\warbridge-backup-20261126T001200Z.sqlite3.enc
 ```
 
@@ -150,12 +165,14 @@ The verifier decrypts when needed, restores into a temporary database, and check
 Schedule the one-shot `backup` command with the operating system scheduler so failures and process restarts are managed outside the web app. On Windows, create a daily Task Scheduler task that runs the project's `.venv\Scripts\python.exe` with arguments `db_backup.py backup --encrypt`, set the working directory to the project folder, and run it as the account that owns the backup configuration. On Linux, a cron entry can source a protected environment file:
 
 ```cron
-15 2 * * * . /etc/warbridge/backup.env && cd /srv/warbridge && /srv/warbridge/.venv/bin/python db_backup.py backup --encrypt
+15 2 * * * . /etc/warbridge/backup.env && cd /srv/warbridge && WARBRIDGE_ENV=development /srv/warbridge/.venv/bin/python db_backup.py backup --encrypt
 ```
 
 Before restoring, stop the application and explicitly confirm replacement. The utility makes and verifies a timestamped safety copy of the current database before atomically installing the restored file:
 
 ```powershell
+$env:WARBRIDGE_ENV = "development"
+$env:WARBRIDGE_DB = ".\warbridge.db"
 python db_backup.py --database .\warbridge.db restore --input D:\secure-backups\warbridge-backup-20261126T001200Z.sqlite3.enc --confirm-restore
 ```
 
@@ -203,7 +220,41 @@ CORS_ALLOWED_ORIGINS=https://your-preview.example
 SESSION_COOKIE_SAMESITE=None
 ```
 
-`FRAME_ANCESTORS` accepts `'none'` (the default), `'self'`, or comma-separated HTTP(S) origins. `CORS_ALLOWED_ORIGINS` accepts comma-separated HTTP(S) origins. Cross-site iframe cookies require HTTPS, `HTTPS_ONLY=1`, and `SESSION_COOKIE_SAMESITE=None`; the application rejects `SameSite=None` without secure cookies. Set only the exact preview origin(s) you control. The frontend sends credentials, and the backend responds with credentialed CORS headers only for this explicit allowlist.
+`FRAME_ANCESTORS` accepts `'none'` (the default), `'self'`, or comma-separated HTTP(S) origins. `CORS_ALLOWED_ORIGINS` accepts comma-separated HTTP(S) origins. Cross-site session cookies require HTTPS, `HTTPS_ONLY=1`, and `SESSION_COOKIE_SAMESITE=None`; the application rejects `SameSite=None` without secure cookies. In production, set `CORS_ALLOWED_ORIGINS=https://project-of-war-bridge.vercel.app` only. The frontend sends credentials, and the backend responds with credentialed CORS headers only for this explicit allowlist.
+
+## Production operational requirements
+
+These are recommended operational settings, not claims that a provider feature is configured:
+
+- **Render environment:** `WARBRIDGE_ENV=production`, `HTTPS_ONLY=1`, a private `SECRET_KEY` of at least 32 random characters, `WARBRIDGE_DATABASE_URL` (private PostgreSQL URL), `CORS_ALLOWED_ORIGINS=https://project-of-war-bridge.vercel.app`, and `SESSION_COOKIE_SAMESITE=None`. Keep emergency/identity providers disabled until separately configured and reviewed.
+- **Vercel environment:** `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`. Every `VITE_*` value is bundled into browser code. Never put database credentials or private keys in Vercel. Any Vercel environment-variable change requires a new deployment.
+- **No deployment settings are changed by repository edits.** Confirm the active values in each provider's private dashboard; this repo has no checked-in `vercel.json` or `render.yaml`.
+
+### PostgreSQL backup and recovery
+
+The `db_backup.py` utility is SQLite-only and is not a Render PostgreSQL backup. Until the Render plan's managed snapshot/restore capability is confirmed and tested, PostgreSQL backups are a manual operational requirement.
+
+Recommended minimum: make a protected PostgreSQL backup daily and before each migration/release; retain 30 days of daily backups; restrict access to the named platform owner and backup operator; encrypt exports and store them outside the application account. Check Render's current plan and dashboard for managed PostgreSQL backup/restore options and retention limits. If using a PostgreSQL-native export, use `pg_dump` from a secured operator environment with credentials supplied by a protected secret store, not in command text, repository files, or logs.
+
+Restore into a separate PostgreSQL instance first, then validate schema readiness, representative record counts, authentication, listings, and SOS visibility before any approved cutover. Perform a restore exercise at least quarterly and record the result. If the database is lost, pause affected operations, notify the response owner, restore the latest verified backup to a separate instance, validate it, and cut over only after approval. Target recovery point and recovery time depend on the configured Render plan and operator response; neither is currently verified. Backups include sensitive SOS/contact data.
+
+### Monitoring and alerts
+
+Configure an external monitor (credentials stay in its secret store) to check `GET /api/health/live` and `GET /api/health/ready` over HTTPS. Alert on repeated readiness failure, HTTP 5xx increases, database connection errors in Render logs, Render service restarts/crashes, Vercel deployment failures, and any unresolved SOS older than the response team's approved threshold. A starting alert policy could be any unresolved SOS older than 15 minutes, but that threshold requires human approval and staffing coverage. `GET /api/internal/metrics` is admin-only by default; if scraped with `WARBRIDGE_METRICS_TOKEN`, keep the token private and restrict network access. The escalation timeout is checked only when the SOS queue is viewed; it is not a background monitor or a guarantee of response.
+
+### Emergency notification and human response
+
+The production provider is disabled by default; disabled means no external notification is sent or confirmed. A development `mock` provider is allowed only in development and simulates success for testing; any `Sent` status from that mock is not proof that a person was contacted. `Queued` means a record awaits an attempt; `Sent` means an enabled real provider reported successful dispatch, not that the recipient read or acted on it. No real email, SMS, WhatsApp, or push provider is configured in this repository.
+
+Before enabling delivery, select a provider, configure private credentials and recipient routing, verify consent and escalation rules, define bounded retry/dead-letter handling, monitor delivery failures, assign a staffed human response owner and backup, and complete safeguarding review. WarBridge is not a replacement for local emergency services. Users should contact local emergency services when appropriate. SOS response depends on real staffing and notification configuration.
+
+### Privacy, terms, retention, and safeguarding
+
+The About dialog contains explicit **placeholder** privacy and terms notices, not legal advice or a published policy. Before launch, replace them with reviewed notices defining data controller/contact, purpose and lawful basis, user rights, retention/deletion, incident reporting, and terms/limitations. Minimize retention of SOS/contact details; define a retention schedule and secure deletion process with the safeguarding owner. SOS names, phone numbers, precise locations, and messages are sensitive: restrict access to authorized, assigned responders, never expose them in routine logs, and document access/revocation. Admins are responsible for manual NGO/host review, approval notes, expiration, and follow-up. Approval is not independent identity verification. Establish safeguarding escalation, consent, child/vulnerable-person handling, and incident-response procedures before any pilot.
+
+### Localization review checklist
+
+English (`en.json`) is the complete source language. Hindi and Arabic are drafts and fall back per key to English; they are not reviewed/production-ready. Before launch, have native speakers and safeguarding reviewers check meaning and safety language, placeholders and interpolation, dates/numbers/phone numbers, every dialog and error state, mobile widths, and Arabic RTL alignment, navigation, focus order, and mixed-script content. Record reviewer/date and rerun localization, type, E2E, and RTL checks after changes.
 
 ## Safety and implementation boundaries
 

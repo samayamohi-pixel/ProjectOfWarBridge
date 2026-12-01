@@ -65,6 +65,19 @@ class WarBridgeApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/public/alerts").status_code, 200)
         self.assertEqual(self.client.get("/api/public/shelters").status_code, 200)
 
+    def test_root_returns_api_service_health_without_database_access(self):
+        with patch("app.init_db", side_effect=AssertionError("root queried database")):
+            response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json(),
+            {
+                "service": "WarBridge API",
+                "status": "ok",
+                "health": "/api/health/live",
+            },
+        )
+
     def test_request_id_is_returned_and_invalid_values_are_replaced(self):
         response = self.client.get(
             "/api/health/live",
@@ -110,6 +123,33 @@ class WarBridgeApiTests(unittest.TestCase):
         formatted = JsonLogFormatter().format(failure)
         self.assertNotIn(private_identity, formatted)
         self.assertNotIn(private_password, formatted)
+
+    def test_demo_accounts_cannot_sign_in_outside_development_or_tests(self):
+        password = "temporary-demo-password"
+        with app.app_context():
+            get_db().execute(
+                """INSERT INTO users(name,email,password_hash,role,verified,created_at)
+                   VALUES(?,?,?,?,1,?)""",
+                (
+                    "Demo Resident",
+                    "demo.resident@warbridge.local",
+                    generate_password_hash(password),
+                    "DISPLACED",
+                    utcnow(),
+                ),
+            )
+            get_db().commit()
+        with patch("app.APP_ENV", "production"):
+            response = self.client.post(
+                "/api/auth/login",
+                headers=self.csrf,
+                json={
+                    "identity": "Demo Resident",
+                    "password": password,
+                    "role": "DISPLACED",
+                },
+            )
+        self.assertEqual(response.status_code, 401)
 
     def test_live_and_ready_health_checks(self):
         with patch("app.init_db", side_effect=AssertionError("liveness queried database")):
