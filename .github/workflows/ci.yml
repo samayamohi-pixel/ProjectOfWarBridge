@@ -76,8 +76,8 @@ jobs:
       - name: Run all Python tests and reject skips
         run: python run_tests.py
 
-      - name: Run frontend localization tests
-        run: node --test tests/frontend-localization.test.mjs
+      - name: Run frontend tests
+        run: node --test tests/frontend-api-url.test.mjs tests/frontend-localization.test.mjs
 
       - name: Install Playwright browser
         run: pnpm exec playwright install --with-deps chromium

@@ -64,16 +64,17 @@ Mutating API requests require the CSRF token from `GET /api/csrf`.
 
 ## Production
 
-Production startup requires a private `SECRET_KEY` of at least 32 characters, `HTTPS_ONLY=1`, and a PostgreSQL URL. SQLite is rejected outside development/test. Session cookies are secure outside development/test. Run behind HTTPS termination with Gunicorn; do not use `python app.py` in production. If a trusted reverse proxy forwards client IP headers, set `TRUSTED_PROXY_COUNT` to the exact number of trusted proxy hops; forwarded headers are not trusted by default.
+Production startup requires a private, randomly generated `SECRET_KEY` of at least 32 characters, `HTTPS_ONLY=1`, and a PostgreSQL URL. SQLite is rejected outside development/test. Session cookies are secure outside development/test. Run behind HTTPS termination with Gunicorn; do not use `python app.py` in production. If a trusted reverse proxy forwards client IP headers, set `TRUSTED_PROXY_COUNT` to the exact number of trusted proxy hops; forwarded headers are not trusted by default. Do not copy secrets into shell history, documentation, build logs, or this repository.
 
 ```bash
-WARBRIDGE_ENV=production SECRET_KEY="<private-random-value>" HTTPS_ONLY=1 gunicorn --workers 2 --bind 127.0.0.1:5000 app:app
+gunicorn --workers 2 --bind 0.0.0.0:$PORT app:app
 ```
+
+For Render, `$PORT` is supplied by the web service. Confirm the command and service settings in the Render dashboard; repository documentation does not change hosting configuration.
 
 ### Database configuration
 
-SQLite remains the default for local development and demo data. For PostgreSQL, install the backend requirements and configure a PostgreSQL connection URL. The app creates missing tables and applies additive, versioned schema migrations at startup; current data is retained, and migration version 3 adds query indexes.
-Migration version 4 adds partner verification review metadata and the provider-neutral emergency-notification queue without removing existing records.
+SQLite remains the default for local development and demo data. For PostgreSQL, install the backend requirements and configure a PostgreSQL connection URL. The app creates missing tables and applies additive, versioned schema migrations when the readiness endpoint or a database-backed API request initializes the database; migrations are not a separate release job. Current data is retained, and migration version 3 adds query indexes. Migration version 4 adds partner verification review metadata and the provider-neutral emergency-notification queue without removing existing records. Take and verify a PostgreSQL backup before a release that may migrate the schema.
 
 Development can use either SQLite or PostgreSQL:
 
@@ -193,14 +194,14 @@ The language selector supports English, Hindi, and Arabic. English is the comple
 Run the focused localization checks and frontend type/build checks with:
 
 ```powershell
-node --test tests/frontend-localization.test.mjs
+node --test tests/frontend-api-url.test.mjs tests/frontend-localization.test.mjs
 npx tsc --noEmit
 pnpm build
 ```
 
 ### Identity verification adapter
 
-New NGO/Host registrations enter `Submitted`; administrators can mark a case `Under review`, approve it with an optional expiry, or reject it with review notes. Review changes and expiry events are audited. `/api/verification/status` returns the signed-in partner's state, and `/api/verification/submit` is available only when a provider is configured. `WARBRIDGE_VERIFICATION_PROVIDER=mock` is development-only; the default is `disabled`. The mock records a submission only. It does not collect documents or verify identity. Approval remains a manual administrator decision, and expired approvals lose access to partner actions and public listings.
+New NGO/Host registrations enter `Submitted`; administrators can mark a case `Under review`, approve it with an optional expiry, or reject it with review notes. Review changes and expiry events are audited. `/api/verification/status` returns the signed-in partner's state, and `/api/verification/submit` is available only when a provider is configured. `WARBRIDGE_VERIFICATION_PROVIDER=mock` is development-only; the default is `disabled`. The mock records a submission only. It does not collect documents or verify identity. Unsupported provider values, or `mock` outside development, fail application configuration rather than silently pretending to verify identity. Approval remains a manual administrator decision, and expired approvals lose access to partner actions and public listings.
 
 ### Emergency notification adapter
 
@@ -230,27 +231,97 @@ These are recommended operational settings, not claims that a provider feature i
 - **Vercel environment:** `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`. Every `VITE_*` value is bundled into browser code. Never put database credentials or private keys in Vercel. Any Vercel environment-variable change requires a new deployment.
 - **No deployment settings are changed by repository edits.** Confirm the active values in each provider's private dashboard; this repo has no checked-in `vercel.json` or `render.yaml`.
 
+### Vercel frontend settings
+
+The following values are derived from this repository and are the expected project settings, **not verified dashboard values**. Confirm them in the Vercel project before relying on them:
+
+| Setting | Expected value |
+| --- | --- |
+| Root directory | Repository root |
+| Framework preset | Vite |
+| Install command | `pnpm install --frozen-lockfile` |
+| Build command | `pnpm build` |
+| Output directory | `dist` |
+| Production branch | `main` (confirm in Vercel; no Vercel settings were inspected) |
+| Production environment variable | `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com` |
+
+`VITE_API_BASE_URL` is public browser configuration, not a secret. Do not add a database URL, password, or private token to any `VITE_*` variable. If preview deployments need API access, give them a deliberate backend origin and add only that exact origin to the backend CORS allowlist; never use a wildcard. Vercel environment-variable changes require a new deployment.
+
+### Render Flask service settings
+
+These are repository-derived settings to confirm against the existing Render service, **not changes made to Render**:
+
+| Setting | Expected value |
+| --- | --- |
+| Service type/runtime | Web Service / Python |
+| Root directory | Repository root |
+| Build command | `python -m pip install -r backend_requirements.txt` |
+| Start command | `gunicorn --workers 2 --bind 0.0.0.0:$PORT app:app` |
+| Readiness health-check path | `/api/health/ready` |
+| Liveness monitor path | `/api/health/live` |
+
+The readiness endpoint checks PostgreSQL and the schema version and can apply pending migrations. Keep a verified database backup before a release. The service must use Render's HTTPS termination and bind to the Render-provided `$PORT`; do not bind the production web service to localhost or hard-code a port.
+
+Configure these values in Render's private service environment. The database URL must be a PostgreSQL connection string and must remain server-side. Set either `WARBRIDGE_DATABASE_URL` or the supported server-side `DATABASE_URL`; do not copy it into Vercel, `.env.example`, build arguments, logs, or source control.
+
+| Variable | Expected handling |
+| --- | --- |
+| `WARBRIDGE_ENV` | `production` |
+| `HTTPS_ONLY` | `1` |
+| `SECRET_KEY` | Private randomly generated value, at least 32 characters |
+| `WARBRIDGE_DATABASE_URL` or `DATABASE_URL` | Render PostgreSQL URL, private to the backend |
+| `CORS_ALLOWED_ORIGINS` | `https://project-of-war-bridge.vercel.app` only |
+| `SESSION_COOKIE_SAMESITE` | `None` for the cross-site frontend/API session; requires HTTPS |
+| `WARBRIDGE_EMERGENCY_PROVIDER` | `disabled` until an approved real provider is implemented and tested |
+| `WARBRIDGE_VERIFICATION_PROVIDER` | `disabled` until an approved real provider is implemented and tested |
+| `TRUSTED_PROXY_COUNT` | Leave at the safe default unless the actual trusted proxy hop count is confirmed |
+
+The PostgreSQL pool defaults to five connections **per application process**. With the documented two Gunicorn workers that can allow up to ten pooled connections per service instance, plus other instances and operators. Check the Render database connection limit before increasing workers, pool size, or instance count.
+
+### Deployment verification and rollback
+
+Before declaring a release healthy, confirm the frontend deployment points to the intended commit, open the public frontend, and check both backend health routes. `/api/health/ready` must report database availability and current migrations; test login, public listings, and an authorized admin flow without using real SOS test messages or real contact data.
+
+If a deployment fails:
+
+1. Use the Vercel dashboard to restore the previous successful frontend deployment and the Render dashboard to redeploy the previous successful backend deployment.
+2. Check liveness, readiness, CORS/session behavior, and critical read-only workflows.
+3. Do not roll back by overwriting/restoring the production database. Schema migrations have no automatic downgrade; verify compatibility before running old application code against a newer schema.
+4. If data recovery is needed, restore a verified backup to a separate PostgreSQL instance, validate it there, and cut over only after explicit owner approval.
+
+The active dashboard build/start commands, branch, environment values, and health-check configuration remain manual verification items. This repository has no Vercel or Render deployment manifest.
+
 ### PostgreSQL backup and recovery
 
 The `db_backup.py` utility is SQLite-only and is not a Render PostgreSQL backup. Until the Render plan's managed snapshot/restore capability is confirmed and tested, PostgreSQL backups are a manual operational requirement.
 
-Recommended minimum: make a protected PostgreSQL backup daily and before each migration/release; retain 30 days of daily backups; restrict access to the named platform owner and backup operator; encrypt exports and store them outside the application account. Check Render's current plan and dashboard for managed PostgreSQL backup/restore options and retention limits. If using a PostgreSQL-native export, use `pg_dump` from a secured operator environment with credentials supplied by a protected secret store, not in command text, repository files, or logs.
+**Operational status: not verified as configured.** In the Render dashboard, have the service owner check the PostgreSQL plan's available snapshots, point-in-time recovery, restore options, schedule, and retention. Enable a daily backup where supported and take a backup before each migration/release. Aim for 30-day retention only if the plan and data-retention policy permit it. Record the named owner/operator and restrict access; backups contain sensitive SOS and contact data. If managed backups are unavailable, an authorized operator can use PostgreSQL-native export tooling from a secured machine with credentials sourced from a private secret store. Never paste a URL or credential into command history, repository files, support messages, or logs.
 
-Restore into a separate PostgreSQL instance first, then validate schema readiness, representative record counts, authentication, listings, and SOS visibility before any approved cutover. Perform a restore exercise at least quarterly and record the result. If the database is lost, pause affected operations, notify the response owner, restore the latest verified backup to a separate instance, validate it, and cut over only after approval. Target recovery point and recovery time depend on the configured Render plan and operator response; neither is currently verified. Backups include sensitive SOS/contact data.
+**Backup/restore verification checklist:**
+
+- Confirm a recent backup completed and its timestamp, scope, retention expiry, encryption, and authorized access.
+- At least quarterly, restore that backup to a separate PostgreSQL instance; never test by overwriting the production database.
+- Check `/api/health/ready`, applied schema version, representative counts, authentication, public listings, and restricted SOS/admin visibility using approved test accounts. Do not export real contact data for review.
+- Record the restore date, backup identifier, operator, duration, validation results, and any corrective action.
+- If the database is lost, pause affected operations, notify the response owner, restore the latest verified backup to a separate instance, validate it, and cut over only with owner approval. Establish target recovery point/time from the actual Render plan and restore exercises; neither is asserted here.
 
 ### Monitoring and alerts
 
-Configure an external monitor (credentials stay in its secret store) to check `GET /api/health/live` and `GET /api/health/ready` over HTTPS. Alert on repeated readiness failure, HTTP 5xx increases, database connection errors in Render logs, Render service restarts/crashes, Vercel deployment failures, and any unresolved SOS older than the response team's approved threshold. A starting alert policy could be any unresolved SOS older than 15 minutes, but that threshold requires human approval and staffing coverage. `GET /api/internal/metrics` is admin-only by default; if scraped with `WARBRIDGE_METRICS_TOKEN`, keep the token private and restrict network access. The escalation timeout is checked only when the SOS queue is viewed; it is not a background monitor or a guarantee of response.
+**Operational status: no external monitoring/alerting configuration was verified.** Assign an owner and configure an HTTPS monitor to poll `GET /api/health/live` and `GET /api/health/ready` (for example, once per minute). Alert on repeated non-2xx readiness results, HTTP 5xx increases, database connection failures in Render logs, Render crashes/restarts, and Vercel deployment failures. Also monitor `warbridge_unresolved_sos_total` through the Admin-only metrics route or a protected scraper; have the staffed response owner define and test the threshold and routing. A count/age threshold must not be presented as a guarantee of response.
+
+Keep monitoring credentials only in the monitor's secret store. `GET /api/internal/metrics` is Admin-only unless a private `WARBRIDGE_METRICS_TOKEN` is configured; restrict network access and do not expose raw requests or query strings to log collectors. The application's SOS escalation timeout is evaluated when an authorized person opens the queue; it is not a scheduler or monitoring alert.
 
 ### Emergency notification and human response
 
-The production provider is disabled by default; disabled means no external notification is sent or confirmed. A development `mock` provider is allowed only in development and simulates success for testing; any `Sent` status from that mock is not proof that a person was contacted. `Queued` means a record awaits an attempt; `Sent` means an enabled real provider reported successful dispatch, not that the recipient read or acted on it. No real email, SMS, WhatsApp, or push provider is configured in this repository.
+The production provider is disabled by default; disabled means no notification is queued, no external send is attempted, and no contact is confirmed. A development `mock` provider is allowed only in development and simulates success for testing; any `Sent` status from that mock is not proof that a person was contacted. `Queued` means a notification record awaits an attempt; `Sent` means an enabled real provider reported successful dispatch, not that the recipient read or acted on it. Unsupported provider values, or `mock` outside development, fail application configuration. No real email, SMS, WhatsApp, or push provider is configured in this repository.
 
 Before enabling delivery, select a provider, configure private credentials and recipient routing, verify consent and escalation rules, define bounded retry/dead-letter handling, monitor delivery failures, assign a staffed human response owner and backup, and complete safeguarding review. WarBridge is not a replacement for local emergency services. Users should contact local emergency services when appropriate. SOS response depends on real staffing and notification configuration.
 
 ### Privacy, terms, retention, and safeguarding
 
 The About dialog contains explicit **placeholder** privacy and terms notices, not legal advice or a published policy. Before launch, replace them with reviewed notices defining data controller/contact, purpose and lawful basis, user rights, retention/deletion, incident reporting, and terms/limitations. Minimize retention of SOS/contact details; define a retention schedule and secure deletion process with the safeguarding owner. SOS names, phone numbers, precise locations, and messages are sensitive: restrict access to authorized, assigned responders, never expose them in routine logs, and document access/revocation. Admins are responsible for manual NGO/host review, approval notes, expiration, and follow-up. Approval is not independent identity verification. Establish safeguarding escalation, consent, child/vulnerable-person handling, and incident-response procedures before any pilot.
+
+**Human review required before a pilot:** identify the accountable service owner and safeguarding lead; approve privacy/terms and data-retention language with qualified reviewers; define consent and access rules for SOS/contact/location data; document an incident and breach-response process; define who reviews NGO/host evidence and records approval/expiry (the application does not independently verify identity); and establish a staffed SOS response, escalation, and backup rota. Review translated emergency and verification copy with native speakers and safeguarding reviewers. Do not enable a real notification or identity provider until provider documentation, consent/routing rules, private credentials, retries, delivery monitoring, and human response tests have been approved.
 
 ### Localization review checklist
 
@@ -287,7 +358,7 @@ Copy `.env.example` to a local, untracked environment file or set the variables 
 
 ### Pilot or production
 
-- Choose a managed PostgreSQL provider, apply migrations, and test restore and rollback using a separate database before cutover.
+- Use the deployment settings and rollback checklist below. Confirm the actual provider dashboard values; do not assume this repository can inspect or update them.
 - Configure HTTPS, cookies, exact CORS/frame origin allowlists, secret storage, encrypted off-site backups, retention, health monitoring, metrics scraping, and alert routing.
 - Complete administrator/NGO onboarding, safeguarding review, privacy notice/consent/retention procedures, real verification-provider selection, and a staffed SOS response runbook.
 - Keep identity and emergency providers disabled until credentials, recipients, human ownership, and failure/retry behavior have been verified in a non-production environment.
@@ -295,6 +366,6 @@ Copy `.env.example` to a local, untracked environment file or set the variables 
 
 ### Migration rollback
 
-Back up and verify the source database before deploying a schema migration. Migrations are additive and the application currently has no automatic schema downgrade. If startup or validation fails, restore the verified pre-deployment database snapshot to a separate database, redeploy the previous application version, and validate health, authentication, and listings before reconnecting traffic. Never test rollback by overwriting the live database.
+Migrations are additive and the application has no automatic schema downgrade. Before a release, verify a current backup and confirm whether the new schema is compatible with the previous application version. If a deployment fails, use the hosting dashboard to redeploy the previous successful Vercel and Render deployments, then check health, readiness, login, and critical workflows. Do not restore or overwrite the production database merely to roll back application code. If data recovery is actually required, restore to a separate database first, validate it, and perform any cutover only with explicit owner approval.
 
 The background image is included at `public/warbridge-camp.png`; the app does not depend on an expiring generated-image URL.

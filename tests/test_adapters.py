@@ -29,6 +29,8 @@ class ProviderAdapterTests(unittest.TestCase):
             provider.submit("user-17")
         with self.assertRaises(RuntimeError):
             create_verification_provider("mock", "production")
+        with self.assertRaises(RuntimeError):
+            create_verification_provider("unconfigured", "production")
 
     def test_notification_mock_supports_all_declared_channels(self):
         provider = create_emergency_notification_provider("mock", "development")
@@ -42,6 +44,8 @@ class ProviderAdapterTests(unittest.TestCase):
             provider.send("Email", "test-recipient", 7)
         with self.assertRaises(RuntimeError):
             create_emergency_notification_provider("mock", "test")
+        with self.assertRaises(RuntimeError):
+            create_emergency_notification_provider("unconfigured", "production")
 
 
 if __name__ == "__main__":

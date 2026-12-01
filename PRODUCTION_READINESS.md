@@ -1,7 +1,7 @@
 # WarBridge production-readiness report
 
 **Reviewed:** 2026-12-01
-**Branch:** `production-readiness-20261201`
+**Branch:** `production-readiness-20261201` (`72382e5` includes Stage 1 API URL testability/coverage)
 **Scope:** Repository configuration and public deployment responses. No Render/Vercel settings or production database were accessed or changed.
 
 ## Architecture and deployment
@@ -18,7 +18,7 @@ React/Vite browser app -> Flask API -> PostgreSQL
 - Vercel frontend variable (operator-reported): `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`
 - Backend CORS origin (operator-reported): `https://project-of-war-bridge.vercel.app`
 
-The browser uses `/api/...` endpoints and an optional `VITE_API_BASE_URL` HTTP(S) origin. It contains no PostgreSQL client or credential. `src/api.ts` rejects URLs with credentials, paths, query strings, and non-HTTP(S) protocols. Database URLs are read only by backend `database.py`.
+The browser uses `/api/...` endpoints and an optional `VITE_API_BASE_URL` HTTP(S) origin. It contains no PostgreSQL client or credential. `src/apiBaseUrl.ts` validates the backend origin, rejecting credentials, paths, queries/fragments, malformed values, and non-HTTP(S) protocols; an empty value preserves the Vite `/api` proxy for local development. Database URLs are read only by backend `database.py`.
 
 The current app routes requests through Flask. `GET /` now returns API service metadata without depending on the database; existing health routes remain unchanged.
 
@@ -29,13 +29,17 @@ The current app routes requests through Flask. `GET /` now returns API service m
 | Frontend API routing | Uses `/api/...`; `VITE_API_BASE_URL` is restricted to a backend origin. |
 | Database credentials | No database URL/credential is read by frontend code. Production backend accepts only server-side `WARBRIDGE_DATABASE_URL` or `DATABASE_URL`. Production now fails closed if PostgreSQL is not configured rather than silently using SQLite. |
 | HTTPS and secret key | Outside development/test, startup requires `HTTPS_ONLY=1` and a `SECRET_KEY` at least 32 characters long. No value is included in this report or source. |
-| CORS | The Flask parser rejects `*`, non-HTTPS production origins, credentials, paths, and malformed entries. CORS is deny-by-default. The live Render value was not independently inspected. Configure only `https://project-of-war-bridge.vercel.app`. |
-| PostgreSQL migrations | Schema versions 1–4 use create-if-missing, additive column/index operations, and metadata updates. They contain no drop/truncate/delete operation and preserve records. A PostgreSQL migration/restore check still must be performed against a separate database before release. |
-| Tracked secrets | Tracked environment-like files contain only `.env.example`; `.gitignore` ignores `.env*` except that safe template. A Gitleaks CI scan was added; CI has not yet run on this branch. No production credentials were accessed. |
-| Deployment config | No Vercel- or Render-specific manifest (`vercel.json`, `render.yaml`, or `.vercel` config) was found. `.figma/make/site.json` is repository-owned Figma Make page metadata; it now sets a WarBridge title and allows indexing. |
-| Canonical domain | Public inspection found `warbridge.vercel.app` serves a separate static preview with fictional listings and explicit sample/preview labels. `project-of-war-bridge.vercel.app` serves the current app but its inspected HTML had generic Figma metadata and `noindex`. The stale domain/project was not changed. The repository metadata fix requires a normal deployment before its live effect can be confirmed. |
+| CORS | The Flask parser rejects `*`, non-HTTPS production origins, credentials, paths, and malformed entries. Live preflight testing allowed the canonical Vercel origin and did not allow an unrelated origin. Dashboard values were not inspected. |
+| PostgreSQL migrations | Schema versions 1–4 use create-if-missing, additive column/index operations, and metadata updates. No migration drops tables or truncates records. Existing rows were tested for preservation; restore testing against a separate production-like database remains operational work. |
+| Tracked secrets | Tracked environment-like files contain only `.env.example`; `.gitignore` ignores `.env*` except that template. Gitleaks passed in GitHub Actions run 17 on `main`. No production credentials were accessed. |
+| Deployment config | No Vercel- or Render-specific manifest (`vercel.json`, `render.yaml`, Dockerfile, or Procfile) was found. `docker-compose.yml` is only a disposable local PostgreSQL test service. `.figma/make/site.json` is Figma Make page metadata, not a hosting manifest. |
+| Canonical domain | The public frontend now serves WarBridge title metadata and a canonical link for `https://project-of-war-bridge.vercel.app/`. The old `warbridge.vercel.app` project/domain remains untouched and requires owner review. |
 
-Operator-supplied deployment settings above are recorded as provided, not verified in the Render or Vercel dashboards.
+## Public deployment checks
+
+Read-only requests returned HTTP 200 from the canonical frontend, backend root, liveness endpoint, and readiness endpoint. Readiness reported database availability and current schema version 4. A preflight from the canonical Vercel origin received the expected CORS allow-origin response; an unrelated origin did not. The session cookie included `Secure`, `HttpOnly`, and `SameSite=None`. The frontend bundle included the Render API origin and no PostgreSQL URL or `DATABASE_URL` string.
+
+These public checks do not prove the exact Render/Vercel dashboard settings or identify the frontend deployment's source commit. Do not treat them as verification of private secrets, backup schedules, alert routing, or external provider configuration.
 
 ## Required environment variables
 
@@ -57,6 +61,8 @@ All `VITE_*` values are shipped to the browser. Do not put database URLs, passwo
 | `WARBRIDGE_DATABASE_URL` | Private Render PostgreSQL URL; server-side only. `DATABASE_URL` is accepted as a server-side fallback. |
 | `CORS_ALLOWED_ORIGINS` | `https://project-of-war-bridge.vercel.app` (exact origin, no wildcard). |
 | `SESSION_COOKIE_SAMESITE` | `None` for the cross-site Vercel-to-Render session; requires secure HTTPS cookies. |
+
+Expected repository-derived Render settings to confirm manually: Web Service, Python runtime, build command `python -m pip install -r backend_requirements.txt`, start command `gunicorn --workers 2 --bind 0.0.0.0:$PORT app:app`, and readiness check `/api/health/ready`. Expected Vercel values to confirm manually: Vite preset, root directory, `pnpm install --frozen-lockfile`, `pnpm build`, output directory `dist`, and production branch `main`. None of these private dashboard values were inspected or changed.
 
 Keep `WARBRIDGE_EMERGENCY_PROVIDER` and `WARBRIDGE_VERIFICATION_PROVIDER` disabled until their integrations and procedures have been reviewed. Optional metrics access uses `WARBRIDGE_METRICS_TOKEN`; keep it in the monitoring secret store and never in Vite configuration. Confirm actual values and secret lengths in Render without copying secrets into this report.
 
@@ -83,7 +89,7 @@ The canonical app source has no production labels such as “sample data”, “
 
 The repository's `db_backup.py` is SQLite-only. It is not a PostgreSQL backup and is not connected to a cloud provider. No PostgreSQL backup provider, schedule, retention, access list, or restore has been verified; backups are a manual operational requirement until confirmed.
 
-Recommended baseline, to be approved by the service owner:
+Recommended baseline, to be approved and configured by the service owner:
 
 - Daily PostgreSQL backups and a backup before each migration/release.
 - 30-day daily retention, adjusted to the Render plan and legal/data-retention requirements.
@@ -92,7 +98,7 @@ Recommended baseline, to be approved by the service owner:
 - Validate schema readiness, representative record counts, authentication, public listings, SOS privacy, and admin access before any approved cutover.
 - If data is lost, pause affected operations, notify the response owner, restore the latest verified backup to a separate instance, validate it, and only cut over with owner approval. Actual RPO/RTO depend on the plan and staff response and are not established.
 
-Manual operator actions: confirm which managed backup/snapshot and point-in-time restore options the current Render plan provides, enable them if available, set and record retention, name authorized operators, schedule any required `pg_dump` export using protected credentials, and test restore. Never send a live database URL to this repo or a support channel.
+Manual operator actions: confirm which managed backup/snapshot and point-in-time restore options the current Render plan provides, enable them if available, set and record retention, name authorized operators, schedule any required `pg_dump` export using protected credentials, and test restore to a separate database. Never send a live database URL to this repo or a support channel. The SQLite backup tool is not a PostgreSQL backup.
 
 ## Monitoring and operational alerts
 
@@ -131,8 +137,8 @@ Review checklist: native-language translation; safeguarding review of crisis/ver
 
 ## Remaining manual actions (no credentials or deployment changes performed)
 
-1. Verify the exact Vercel environment variable and active production deployment; deploy repository metadata changes through the normal approved process.
-2. Verify Render's required environment values and CORS allowlist privately; never share their secret values.
+1. Verify the expected Vercel build/output/production-branch settings and `VITE_API_BASE_URL` in the dashboard; deploy through the normal provider flow.
+2. Verify Render's build/start/health-check settings, required environment values, database URL, and CORS allowlist privately; never share secret values. Confirm the trusted proxy count before changing `TRUSTED_PROXY_COUNT`.
 3. Review the old `warbridge.vercel.app` project/domain and decide whether to retain or redirect it; no domain settings were changed.
 4. Configure and test Render PostgreSQL backups, retention, access, and restore.
 5. Configure health/5xx/database/SOS/service/deployment alert routes and assign a staffed SOS owner.
@@ -142,4 +148,4 @@ Review checklist: native-language translation; safeguarding review of crisis/ver
 
 ## Validation status
 
-Validation completed locally: backend unit suite 66 tests passed with 4 PostgreSQL integration tests skipped because Docker and the local PostgreSQL test port were unavailable; after the PostgreSQL-specific follow-up fix, the focused Flask suite passed 44/44; localization 5/5; TypeScript check passed; Vite production build passed; Playwright E2E 8/8. A concurrent E2E run exposed overlapping toast-dismiss timers; the timer race was fixed, and the sequential full suite passed. The tracked-text credential-signature scan found no matches. GitHub Actions Gitleaks secret scanning passed. The first CI run found a psycopg-specific SQL placeholder issue in the new login guard; it was corrected with a bound parameter, and the full PostgreSQL-backed CI workflow passed on the follow-up commit ([run 15](https://github.com/samayamohi-pixel/ProjectOfWarBridge/actions/runs/46559003152)). No production credentials were used. No database rows were deleted; no Render/Vercel settings were changed.
+Previous validation: GitHub Actions run 17 passed on `main`, including PostgreSQL integration, backend tests, localization, E2E, TypeScript, build, and Gitleaks ([run 17](https://github.com/samayamohi-pixel/ProjectOfWarBridge/actions/runs/46560526500)). This implementation pass: backend unittest discovery passed 68 tests with 4 PostgreSQL integration tests skipped because Docker is unavailable; frontend API URL and localization tests passed 9/9; TypeScript and Vite production build passed; Playwright E2E passed 8/8. The database safety tests use isolated subprocess settings and do not connect to production. Check the CI run for the pushed branch before treating the change as fully automated-validated; CI does not replace private dashboard or human review. No production credentials were used. No database rows were deleted; no Render/Vercel settings were changed.

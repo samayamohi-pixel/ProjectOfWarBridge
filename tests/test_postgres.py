@@ -17,6 +17,46 @@ from psycopg.rows import dict_row
 
 
 class DatabaseSafetyTests(unittest.TestCase):
+    def production_environment(self):
+        env = os.environ.copy()
+        for key in (
+            "WARBRIDGE_ENV",
+            "WARBRIDGE_TEST_DATABASE_URL",
+            "WARBRIDGE_DATABASE_URL",
+            "WARBRIDGE_DEVELOPMENT_DATABASE_URL",
+            "DATABASE_URL",
+            "SECRET_KEY",
+            "HTTPS_ONLY",
+            "CORS_ALLOWED_ORIGINS",
+            "FRAME_ANCESTORS",
+            "SESSION_COOKIE_SAMESITE",
+            "WARBRIDGE_VERIFICATION_PROVIDER",
+            "WARBRIDGE_EMERGENCY_PROVIDER",
+            "WARBRIDGE_METRICS_TOKEN",
+            "WARBRIDGE_LOG_LEVEL",
+            "WARBRIDGE_MAX_CONTENT_LENGTH",
+            "WARBRIDGE_SOS_ESCALATION_TIMEOUT_SECONDS",
+            "TRUSTED_PROXY_COUNT",
+        ):
+            env.pop(key, None)
+        env.update(
+            WARBRIDGE_ENV="production",
+            WARBRIDGE_DATABASE_URL="postgresql://localhost/warbridge_test",
+            SECRET_KEY=secrets.token_hex(32),
+            HTTPS_ONLY="1",
+        )
+        return env
+
+    def run_import(self, module, env):
+        return subprocess.run(
+            [sys.executable, "-c", f"import {module}"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
     def test_production_requires_a_postgresql_url(self):
         env = os.environ.copy()
         for key in (
@@ -26,16 +66,43 @@ class DatabaseSafetyTests(unittest.TestCase):
         ):
             env.pop(key, None)
         env.update(WARBRIDGE_ENV="production")
-        result = subprocess.run(
-            [sys.executable, "-c", "import database"],
-            cwd=Path(__file__).resolve().parents[1],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = self.run_import("database", env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must be configured", result.stderr)
+
+    def test_production_requires_https_and_a_32_character_secret(self):
+        cases = (
+            (
+                {"SECRET_KEY": "x" * 31},
+                "SECRET_KEY must be at least 32 characters",
+            ),
+            (
+                {"HTTPS_ONLY": None},
+                "HTTPS_ONLY=1 is required",
+            ),
+            (
+                {"SECRET_KEY": None},
+                "SECRET_KEY must be configured",
+            ),
+        )
+        for overrides, expected_error in cases:
+            with self.subTest(expected_error=expected_error):
+                env = self.production_environment()
+                for key, value in overrides.items():
+                    if value is None:
+                        env.pop(key, None)
+                    else:
+                        env[key] = value
+                result = self.run_import("app", env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected_error, result.stderr)
+
+    def test_production_rejects_non_postgresql_database_urls(self):
+        env = self.production_environment()
+        env["WARBRIDGE_DATABASE_URL"] = "sqlite:///not-a-production-database"
+        result = self.run_import("database", env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Database URL must use PostgreSQL", result.stderr)
 
     def test_test_database_rejects_production_url_alias(self):
         env = os.environ.copy()
