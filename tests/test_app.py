@@ -725,6 +725,22 @@ class WarBridgeApiTests(unittest.TestCase):
         )
         self.assertEqual(result.status_code, 201)
 
+    def test_one_tap_sos_accepts_unavailable_location_without_contact_details(self):
+        response = self.client.post(
+            "/api/sos",
+            headers=self.csrf,
+            json={"location": "Location unavailable."},
+        )
+        self.assertEqual(response.status_code, 201)
+        with app.app_context():
+            row = get_db().execute(
+                "SELECT requester_name,contact,location_text FROM help_requests WHERE id=?",
+                (response.get_json()["id"],),
+            ).fetchone()
+        self.assertEqual(row["requester_name"], "")
+        self.assertEqual(row["contact"], "")
+        self.assertEqual(row["location_text"], "Location unavailable.")
+
     def test_sos_queue_redacts_details_until_verified_ngo_claims(self):
         result = self.client.post(
             "/api/sos",

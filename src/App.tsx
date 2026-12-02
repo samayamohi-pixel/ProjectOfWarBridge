@@ -35,7 +35,7 @@ function Icon({ name, size = 18, className = '' }: { name: IconName; size?: numb
 function Logo({ label }: { label: string }) {
   return <span className="logo"><svg width="35" height="33" viewBox="0 0 40 38" fill="none" aria-hidden="true"><path d="M20 32 5 18C-5 6 13-3 20 10 27-3 45 6 35 18Z" stroke="currentColor" strokeWidth="3.5" strokeLinejoin="round"/><path d="m4 23 8-9 8 9 8-9 8 9M13 28l7-6 7 6" stroke="currentColor" strokeWidth="3.5" strokeLinejoin="round"/></svg><span>{label}</span></span>
 }
-type Modal = 'shelters' | 'accommodations' | 'services' | 'alerts' | 'about' | 'signin' | 'sos' | 'requests' | 'helplines' | 'ratings' | 'reports' | 'settings' | 'donate' | 'verification' | 'audit' | 'request-detail' | 'sos-queue' | null
+type Modal = 'shelters' | 'accommodations' | 'services' | 'alerts' | 'about' | 'signin' | 'requests' | 'helplines' | 'ratings' | 'reports' | 'settings' | 'donate' | 'verification' | 'audit' | 'request-detail' | 'sos-queue' | null
 type View = 'home' | 'displaced' | 'ngo' | 'host' | 'admin'
 const views: { id: View; label: string }[] = [
   { id: 'home', label: 'Find Help' },
@@ -146,6 +146,9 @@ export default function App() {
   const [view, setView] = useState<View>('home')
   const [modal, setModal] = useState<Modal>(null)
   const [toast, setToast] = useState('')
+  const [sosStatus, setSosStatus] = useState<'idle' | 'locating' | 'sending' | 'submitted'>('idle')
+  const [sosLocationAvailable, setSosLocationAvailable] = useState(false)
+  const [sosError, setSosError] = useState('')
   const [requests, setRequests] = useState<RequestItem[]>([])
   const [verifications, setVerifications] = useState<VerificationItem[]>([])
   const [failedNotifications, setFailedNotifications] = useState<FailedNotification[]>([])
@@ -196,6 +199,7 @@ export default function App() {
   const [adminAnalytics, setAdminAnalytics] = useState<AdminAnalyticsState>({ status: 'loading' })
   const modalRef = useRef<HTMLElement>(null)
   const toastTimeoutRef = useRef<number | null>(null)
+  const sosSubmittingRef = useRef(false)
   useEffect(() => {
     if (!modal) return
     const previousFocus = document.activeElement as HTMLElement | null
@@ -392,6 +396,52 @@ export default function App() {
     })
   }, [])
   const open = (value: Modal) => setModal(value)
+  const submitSos = async () => {
+    if (sosSubmittingRef.current || sosStatus === 'submitted') return
+
+    sosSubmittingRef.current = true
+    setSosStatus('locating')
+    setSosError('')
+    let location = t('Location unavailable.')
+    let locationAvailable = false
+    let submitted = false
+
+    try {
+      if (navigator.geolocation) {
+        const position = await new Promise<GeolocationPosition | null>(resolve => {
+          try {
+            navigator.geolocation.getCurrentPosition(
+              resolve,
+              () => resolve(null),
+              { enableHighAccuracy: false, maximumAge: 10_000, timeout: 6_000 },
+            )
+          } catch {
+            resolve(null)
+          }
+        })
+
+        if (position) {
+          location = t('Coordinates: {latitude}, {longitude}', {
+            latitude: position.coords.latitude.toFixed(6),
+            longitude: position.coords.longitude.toFixed(6),
+          })
+          locationAvailable = true
+        }
+      }
+
+      setSosStatus('sending')
+      await api.post('/api/sos', { location })
+      submitted = true
+      setSosLocationAvailable(locationAvailable)
+      setSosStatus('submitted')
+      if (authUser) loadRoleData(authUser)
+    } catch (error) {
+      setSosStatus('idle')
+      setSosError(error instanceof Error ? error.message : t('Could not submit the SOS request.'))
+    } finally {
+      if (!submitted) sosSubmittingRef.current = false
+    }
+  }
   const openAuth = (role: AuthRole, mode: 'signin' | 'register') => {
     setAuthRole(role)
     setAuthMode(mode)
@@ -412,6 +462,10 @@ export default function App() {
       return
     }
     setView(target)
+  }
+  const openPortal = () => {
+    if (!authUser) return
+    setView(authUser.role === 'DISPLACED' ? 'displaced' : authUser.role === 'HOST' ? 'host' : authUser.role === 'ADMIN' ? 'admin' : 'ngo')
   }
   const accept = (id: number) => {
     void api.post(`/api/requests/${id}/accept`).then(() => {
@@ -757,7 +811,7 @@ export default function App() {
   }
 
   return <div className="app-shell">
-    <header className="view-header"><nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav><label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
+    <header className="view-header">{view !== 'home' && <nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav>}<label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
     <main className="showcase page-layout">
     <section className="panel landing purple" hidden={view !== 'home'} aria-label={t("WarBridge public home")}>
       <div className="landing-image" />
@@ -774,8 +828,9 @@ export default function App() {
           <button onClick={() => open('about')}>{t("About")}</button>
         </nav>
         <div className="landing-auth">
-          <button className="landing-login" onClick={() => openAuth('DISPLACED', 'signin')}>{t("Sign In")}</button>
-          <button className="landing-register" onClick={() => openAuth('DISPLACED', 'register')}>{t("Register")}</button>
+          {authUser
+            ? <button className="landing-register" onClick={openPortal}>{t("Open your portal")}</button>
+            : <><button className="landing-login" onClick={() => openAuth('DISPLACED', 'signin')}>{t("Sign In")}</button><button className="landing-register" onClick={() => openAuth('DISPLACED', 'register')}>{t("Register")}</button></>}
         </div>
       </header>
       <div className="landing-hero" id="home">
@@ -785,9 +840,21 @@ export default function App() {
           <p>{t("Find shelters, host stays, essential services and community updates. WarBridge helps people and local partners coordinate support through one shared platform.")}</p>
           <div className="hero-actions">
             <button className="primary purple-button" onClick={() => open('shelters')}>{t("Find Shelters")}<Icon name="arrow" size={17}/></button>
-            <button className="sos-button" onClick={() => open('sos')}><Icon name="alert" size={20}/>{t("Emergency SOS")}</button>
+            <button
+              type="button"
+              className="sos-button"
+              onClick={() => void submitSos()}
+              disabled={sosStatus !== 'idle'}
+              aria-busy={sosStatus === 'locating' || sosStatus === 'sending'}
+            >
+              <Icon name="alert" size={20}/>
+              {t(sosStatus === 'locating' ? 'Getting location...' : sosStatus === 'sending' ? 'Sending SOS...' : sosStatus === 'submitted' ? 'SOS submitted' : 'Emergency SOS')}
+            </button>
           </div>
           <p className="hero-safety-note">{t("WarBridge is not an emergency service. Contact local emergency services when appropriate.")}</p>
+          {(sosStatus === 'locating' || sosStatus === 'sending') && <p className="sos-feedback" role="status">{t(sosStatus === 'locating' ? 'Getting your location to send the request...' : 'Sending your SOS request to WarBridge...')}</p>}
+          {sosStatus === 'submitted' && <p className="sos-feedback" role="status">{t(sosLocationAvailable ? 'SOS request submitted to WarBridge with your location. Emergency services have not been contacted.' : 'SOS request submitted to WarBridge. Your location was unavailable. Emergency services have not been contacted.')}</p>}
+          {sosError && <p className="sos-feedback sos-feedback-error" role="alert">{t('SOS could not be submitted. You can try again or contact local emergency services when appropriate.')} {' '}{sosError}</p>}
         </div>
         <aside className="hero-visual" aria-label={t("How WarBridge connects people and local support")}>
           <div className="hero-visual-heading"><span className="hero-visual-mark"><Icon name="heart" size={20}/></span><div><strong>{t("A platform for coordination")}</strong><span>{t("People, resources and local partners")}</span></div></div>
@@ -821,7 +888,7 @@ export default function App() {
         </div>
         <div className="process-grid">
           <article className="process-step"><span className="process-number">{'01'}</span><span className="process-icon"><Icon name="search" size={22}/></span><h3>{t("Find support")}</h3><p>{t("Browse public shelters, host stays, services and community alerts. Sign in to submit a support request.")}</p><button className="section-link" onClick={() => open('shelters')}>{t("Explore resources")}<Icon name="arrow" size={15}/></button></article>
-          <article className="process-step"><span className="process-number">{'02'}</span><span className="process-icon"><Icon name="people" size={22}/></span><h3>{t("Connect with partners")}</h3><p>{t("NGOs and hosts can apply to participate. An administrator reviews partner accounts before partner actions are enabled.")}</p><button className="section-link" onClick={() => openAuth('NGO', 'register')}>{t("Join as a partner")}<Icon name="arrow" size={15}/></button></article>
+          <article className="process-step"><span className="process-number">{'02'}</span><span className="process-icon"><Icon name="people" size={22}/></span><h3>{t("Connect with partners")}</h3><p>{t("Resource providers apply through the existing NGO role, while accommodation hosts use the Host role. An administrator reviews partner accounts before partner actions are enabled.")}</p><button className="section-link" onClick={() => openAuth('NGO', 'register')}>{t("Register as an NGO")}<Icon name="arrow" size={15}/></button></article>
           <article className="process-step"><span className="process-number">{'03'}</span><span className="process-icon"><Icon name="shield" size={22}/></span><h3>{t("Coordinate with care")}</h3><p>{t("Partners review requests and make decisions. Sensitive contact and location details are handled through the platform's access rules.")}</p><button className="section-link" onClick={() => open('about')}>{t("Our approach")}<Icon name="arrow" size={15}/></button></article>
         </div>
       </section>
@@ -845,9 +912,9 @@ export default function App() {
           <p>{t("People and organizations use the platform in different ways, with human review at the center.")}</p>
         </div>
         <div className="audience-grid">
-          <article className="audience-card"><Icon name="user" size={22}/><h3>{t("People seeking support")}</h3><p>{t("Browse available resources, request support and keep track of your requests.")}</p><button onClick={() => openAuth('DISPLACED', 'register')}>{t("Register for support")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("NGOs and service providers")}</h3><p>{t("Apply for partner access, publish services and coordinate requests after administrator review.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register an organization")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="home" size={22}/><h3>{t("Hosts")}</h3><p>{t("Apply to offer accommodation and manage incoming requests after administrator review.")}</p><button onClick={() => openAuth('HOST', 'register')}>{t("Register as a host")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="user" size={22}/><h3>{t("Civilians")}</h3><p>{t("Browse available resources, request support and keep track of your requests.")}</p><button onClick={() => openAuth('DISPLACED', 'register')}>{t("Register for support")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("Resource Providers")}</h3><p>{t("NGOs and humanitarian organizations can publish supported shelters, services and alerts, and coordinate requests. Dedicated supplies inventory and allocation tools are not currently available.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register as an NGO")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="medical" size={22}/><h3>{t("Service Providers")}</h3><p>{t("Hospitals, shelters, medical centres and relief-centre operators are the intended group. Service and shelter listings currently use the NGO role; accommodation uses Host. There is no separate Service Provider registration role.")}</p><button onClick={() => open('services')}>{t("Explore published services")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('NGO', 'register')}>{t("Register through the NGO role")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('HOST', 'register')}>{t("Register as an accommodation host")}<Icon name="arrow" size={14}/></button></article>
           <article className="audience-card"><Icon name="shield" size={22}/><h3>{t("Administrators")}</h3><p>{t("Review partner applications and listings, and oversee platform reports and SOS requests.")}</p><button onClick={() => openAuth('ADMIN', 'signin')}>{t("Administrator sign in")}<Icon name="arrow" size={14}/></button></article>
         </div>
       </section>
@@ -955,20 +1022,13 @@ export default function App() {
     </section>
 
     {toast && <div className="toast" role="status"><span className="status-check"><Icon name="check" size={13}/></span>{toast}<button aria-label={t("Dismiss notification")} onClick={() => setToast('')}><Icon name="close" size={16}/></button></div>}
-    {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'sos' ? 'emergency-modal' : ''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={modalRef} tabIndex={-1} onClick={event => event.stopPropagation()}><button className="modal-close" aria-label={t("Close dialog")} onClick={() => setModal(null)}><Icon name="close" size={21}/></button><div className="modal-brand"><Logo label={t('WarBridge')}/><span>{t("WARBRIDGE")}</span></div>
+    {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={modalRef} tabIndex={-1} onClick={event => event.stopPropagation()}><button className="modal-close" aria-label={t("Close dialog")} onClick={() => setModal(null)}><Icon name="close" size={21}/></button><div className="modal-brand"><Logo label={t('WarBridge')}/><span>{t("WARBRIDGE")}</span></div>
       {modal === 'shelters' && <><h2 id="modal-title">{t("Find a safe place.")}</h2><p className="modal-intro">{t("Verified spaces. Real people ready to help.")}</p><div className="filters"><label><Icon name="search" size={16}/><input placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><div className="listing-list">{apiShelters.filter(s => s.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || s.women_safe)).map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified NGO")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
         void api.post('/api/requests', { shelter_id: s.id })
           .then(() => { setRequested(items => [...items, s.name]); notify('Help request submitted for review.') })
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a Displaced user before requesting help.'))
       }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{apiShelters.filter(s => s.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || s.women_safe)).length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
       {modal === 'accommodations' && <><h2 id="modal-title">{t("Host stays")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a host accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label></div><div className="listing-list">{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified host")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a displaced person before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).length === 0 && <p className="empty-state">{t("No verified host stays are currently available.")}</p>}</div></>}
-      {modal === 'sos' && <><div className="emergency-heading"><Icon name="alert" size={30}/><h2 id="modal-title">{t("Emergency SOS")}</h2></div><p className="emergency-warning">{t("In immediate danger? Call")}{' '}<a href="tel:112">{t("112")}</a> {' '}{t("now.")}<br/>{t("WarBridge is not a replacement for local emergency services. Call local emergency services when appropriate.")}</p><p className="modal-intro">{t("SOS response depends on real staffing and notification configuration. Submitting SOS creates a rate-limited request for a verified NGO.")}</p><form className="modal-form" onSubmit={event => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        void api.post('/api/sos', { name: form.get('name'), phone: form.get('phone'), location: form.get('location'), website: form.get('website') })
-          .then(() => { setModal(null); notify('SOS submitted to the NGO queue.') })
-          .catch(error => notify(error instanceof Error ? error.message : 'SOS could not be submitted.'))
-      }}><label>{t("Name")}{' '}<span>{t("(optional)")}</span><input name="name" placeholder={t("How should we address you?")}/></label><label>{t("Phone")}{' '}<span>{t("(optional)")}</span><input name="phone" type="tel" placeholder={t("A number an NGO can reach you on")}/></label><label>{t("Your location")}{' '}<span>{t("(optional)")}</span><textarea name="location" placeholder={t("City, area or nearby landmark. Do not share sensitive details.")}/></label><input className="sr-only" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true"/><button className="accept-button" type="submit"><Icon name="alert" size={18}/> {' '}{t("Send SOS")}</button></form></>}
       {modal === 'alerts' && <><h2 id="modal-title">{t("Community alerts")}</h2><p className="modal-intro">{t("Current updates published by verified partners.")}</p><div className="listing-list">{alerts.length ? alerts.map(alert => <article className="listing alert-listing" key={alert.id}><span className="alert-circle"><Icon name="megaphone"/></span><div><span className="verified-tag">{alert.type} {' '}{t("·")}{' '}{alert.partner_name}</span><h3>{alert.title}</h3><p>{alert.message}</p><small>{alert.expires_at ? t('Expires {date}', { date: formatDate(alert.expires_at, true) }) : t("No expiry set")}</small></div></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
         {authUser?.role === 'NGO' && <><h3>{t("Your alerts")}</h3>{managedAlerts.length ? managedAlerts.map(alert => <form className="listing" key={alert.id} onSubmit={event => updateAlert(event, alert)}>
           <span className={alert.archived ? 'pending-tag' : 'verified-tag'}>{alert.archived ? t("Archived") : t(alert.type)}</span>

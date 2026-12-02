@@ -18,11 +18,16 @@ function uniqueEmail(name: string) {
   return `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}@example.test`
 }
 
-async function register(page: Page, hub: string, roleName: string) {
+async function register(page: Page, _hub: string, roleName: string) {
   const name = uniqueName(roleName)
   const email = uniqueEmail(name)
-  await page.getByRole('button', { name: hub, exact: true }).click()
-  await page.getByRole('button', { name: 'Create an account' }).click()
+  const audience = roleName === 'NGO' ? 'Resource Providers' : roleName === 'Host' ? 'Service Providers' : 'Civilians'
+  const registrationAction = roleName === 'NGO'
+    ? 'Register as an NGO'
+    : roleName === 'Host'
+      ? 'Register as an accommodation host'
+      : 'Register for support'
+  await page.locator('.audience-card').filter({ hasText: audience }).getByRole('button', { name: registrationAction, exact: true }).click()
   await page.getByLabel(roleName === 'NGO' ? 'NGO name or email' : roleName === 'Host' ? 'Host name or email' : 'Name or email').fill(name)
   await page.getByLabel('Contact email').fill(email)
   await page.getByLabel('Password').fill(testPassword())
@@ -37,23 +42,21 @@ async function signOut(page: Page, name: string) {
   await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
 }
 
-async function signIn(page: Page, hub: string, roleName: string, email: string, expectedHeading: string) {
-  await page.getByRole('button', { name: hub, exact: true }).click()
+async function signIn(page: Page, _hub: string, roleName: string, email: string, expectedHeading: string) {
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
+  await page.getByRole('tab', { name: roleName === 'Displaced' ? 'Displaced' : roleName, exact: true }).click()
   await page.getByLabel(roleName === 'NGO' ? 'NGO name or email' : roleName === 'Host' ? 'Host name or email' : roleName === 'Administrator' ? 'Administrator username or email' : 'Name or email').fill(email)
   await page.getByLabel('Password').fill(roleName === 'Administrator' ? process.env.WARBRIDGE_E2E_ADMIN_PASSWORD! : testPassword())
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('heading', { name: expectedHeading })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'WarBridge pages' })).toBeVisible()
 }
 
 async function approvePartner(page: Page, partnerName: string) {
-  await page.getByRole('button', { name: 'Trust & Safety', exact: true }).click()
   const email = process.env.WARBRIDGE_E2E_ADMIN_EMAIL
   const adminPassword = process.env.WARBRIDGE_E2E_ADMIN_PASSWORD
   if (!email || !adminPassword) throw new Error('Playwright did not configure the ephemeral E2E administrator.')
-  await page.getByLabel('Administrator username or email').fill(email)
-  await page.getByLabel('Password').fill(adminPassword)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Platform Analytics' })).toBeVisible()
+  await signIn(page, 'Trust & Safety', 'Administrator', email, 'Platform Analytics')
 
   const verificationRow = page.locator('.verification-row').filter({ hasText: partnerName })
   await expect(verificationRow).toBeVisible()
@@ -87,7 +90,7 @@ async function submitRequestAndComplete(
   await listing.getByRole('button', { name: listingButton, exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Help request submitted')
   await page.getByRole('button', { name: 'Close dialog' }).click()
-  await page.getByRole('button', { name: 'My Support', exact: true }).click()
+  await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await signOut(page, displaced.name)
   await signIn(page, hub, roleName, partnerEmail, partnerHeading)
   const request = page.locator('.request-row:visible').first()
@@ -109,7 +112,12 @@ async function submitRequestAndComplete(
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Find Help', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'WarBridge pages' })).toBeHidden()
+  await expect(page.getByRole('navigation', { name: 'Public navigation' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Civilians', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Resource Providers', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Service Providers', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Administrators', exact: true })).toBeVisible()
 })
 
 test('registers and signs in a displaced user', async ({ page }) => {
@@ -174,7 +182,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   await stay.getByRole('button', { name: 'Request stay', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Help request submitted')
   await page.getByRole('button', { name: 'Close dialog' }).click()
-  await page.getByRole('button', { name: 'My Support', exact: true }).click()
+  await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await signOut(page, displaced.name)
   await signIn(page, 'Host Hub', 'Host', host.email, 'Host Dashboard')
   const request = page.locator('.request-row:visible').first()
@@ -192,31 +200,98 @@ test('submits SOS and keeps caller details private until a verified NGO claims i
   await page.getByRole('button', { name: 'SOS Queue', exact: true }).click()
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Find Help', exact: true }).click()
+  await page.context().grantPermissions(['geolocation'], { origin: new URL(page.url()).origin })
+  await page.context().setGeolocation({ latitude: 37.7749, longitude: -122.4194 })
+  let sosPayload: { location?: string } | undefined
+  await page.route('**/*', async route => {
+    if (new URL(route.request().url()).pathname !== '/api/sos') {
+      await route.continue()
+      return
+    }
+    sosPayload = route.request().postDataJSON() as { location?: string }
+    await route.continue()
+  })
   await page.getByRole('button', { name: 'Emergency SOS', exact: true }).click()
-  await page.getByLabel(/Name/).fill('Private SOS caller')
-  await page.getByLabel(/Phone/).fill('555-0101')
-  await page.getByLabel('Your location').fill('Private location')
-  await page.getByRole('button', { name: 'Send SOS', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('SOS submitted')
-  await page.getByRole('button', { name: 'Partner Hub', exact: true }).click()
-  await signOut(page, ngo.name)
-  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'NGO Dashboard')
+  await expect(page.locator('.sos-feedback')).toContainText('SOS request submitted to WarBridge')
+  expect(sosPayload?.location).toBe('Coordinates: 37.774900, -122.419400')
+  await expect(page.getByRole('button', { name: 'SOS submitted', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await page.getByRole('button', { name: 'SOS Queue', exact: true }).click()
-  const sosRow = page.locator('.request-modal-row').filter({ hasText: 'Private SOS caller' })
-  await expect(sosRow).toHaveCount(0)
   const visibleSos = page.locator('.request-modal-row').filter({ hasText: 'Emergency request' })
   await expect(visibleSos).toBeVisible()
   await visibleSos.getByRole('button', { name: 'View / claim', exact: true }).click()
   const detail = page.getByRole('dialog')
   await expect(detail).toContainText('Caller details are private')
-  await expect(detail).not.toContainText('555-0101')
-  await expect(detail).not.toContainText('Private location')
+  await expect(detail).not.toContainText('37.774900')
   await detail.getByRole('button', { name: 'Claim SOS', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeHidden()
   await page.getByRole('button', { name: 'SOS Queue', exact: true }).click()
   await page.locator('.request-modal-row').getByRole('button', { name: 'View details', exact: true }).click()
-  await expect(page.getByRole('dialog')).toContainText('555-0101')
-  await expect(page.getByRole('dialog')).toContainText('Private location')
+  await expect(page.getByRole('dialog')).toContainText('37.774900, -122.419400')
+})
+
+test('submits SOS when location permission is denied', async ({ page }) => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition(_success: PositionCallback, error: PositionErrorCallback) {
+          error({ code: 1, message: 'Permission denied', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 })
+        },
+      },
+    })
+  })
+
+  let submittedBody: { location?: string } | undefined
+  await page.route('**/*', async route => {
+    if (new URL(route.request().url()).pathname !== '/api/sos') {
+      await route.continue()
+      return
+    }
+    submittedBody = route.request().postDataJSON() as { location?: string }
+    await route.continue()
+  })
+
+  const sosButton = page.locator('.sos-button')
+  await sosButton.click()
+  await expect(page.locator('.sos-feedback')).toContainText('Your location was unavailable')
+  expect(submittedBody?.location).toBe('Location unavailable.')
+})
+
+test('shows SOS failures and prevents duplicate sends while processing', async ({ page }) => {
+  let requestCount = 0
+  let releaseResponse = () => {}
+  const responseGate = new Promise<void>(resolve => {
+    releaseResponse = resolve
+  })
+  await page.route('**/*', async route => {
+    if (new URL(route.request().url()).pathname !== '/api/sos') {
+      await route.continue()
+      return
+    }
+    requestCount += 1
+    await responseGate
+    await route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Temporary SOS test failure' }),
+    })
+  })
+
+  const sosButton = page.locator('.sos-button')
+  await sosButton.click()
+  await expect(sosButton).toBeDisabled()
+  await expect(sosButton).toHaveAttribute('aria-busy', 'true')
+  try {
+    await sosButton.dispatchEvent('click')
+    expect(requestCount).toBe(1)
+  } finally {
+    releaseResponse()
+  }
+
+  await expect(page.locator('.sos-feedback-error')).toContainText('Temporary SOS test failure')
+  await expect(sosButton).toBeEnabled()
+  expect(requestCount).toBe(1)
 })
 
 test('publishes a partner alert and displays it publicly', async ({ page }) => {
@@ -259,7 +334,7 @@ test('supports keyboard focus, accessible dialog states, labels, and reduced mot
   await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeFocused()
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Emergency SOS', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
   const animationDuration = await page.locator('.modal-backdrop').evaluate(element => getComputedStyle(element).animationDuration)
   expect(animationDuration.split(',').every(duration => parseFloat(duration) <= 0.01)).toBe(true)
 })
