@@ -1234,7 +1234,8 @@ def create_sos():
     data = request.get_json(silent=True) or {}
     if data.get("website"):
         return jsonify({"ok": True})
-    phone = data.get("phone") or ""
+    supplied_phone = data.get("phone")
+    phone = str(supplied_phone).strip() if supplied_phone is not None else ""
     if not is_valid_phone(phone):
         return jsonify({"error": "Enter a valid phone number with 7 to 15 digits"}), 400
     ip = request.remote_addr or "unknown"
