@@ -392,6 +392,16 @@ export default function App() {
     })
   }, [])
   const open = (value: Modal) => setModal(value)
+  const openAuth = (role: AuthRole, mode: 'signin' | 'register') => {
+    setAuthRole(role)
+    setAuthMode(mode)
+    setAuthError('')
+    setAuthIdentity('')
+    setAuthEmail('')
+    setAuthPassword('')
+    setAuthGender('')
+    setModal('signin')
+  }
   const navigateView = (target: View) => {
     const requiredRole: AuthRole | null = target === 'ngo' ? 'NGO' : target === 'host' ? 'HOST' : target === 'admin' ? 'ADMIN' : target === 'displaced' ? 'DISPLACED' : null
     if (requiredRole && authUser?.role !== requiredRole) {
@@ -750,11 +760,119 @@ export default function App() {
     <header className="view-header"><nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav><label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
     <main className="showcase page-layout">
     <section className="panel landing purple" hidden={view !== 'home'} aria-label={t("WarBridge public home")}>
-      <div className="landing-image" /><div className="orbital orbital-one"/><div className="orbital orbital-two"/>
-      <header className="landing-nav"><Logo label={t('WarBridge')}/><nav aria-label={t("Public navigation")}><button onClick={() => open('shelters')}>{t("Shelters")}</button><button onClick={() => open('accommodations')}>{t("Host stays")}</button><button onClick={() => open('services')}>{t("Services")}</button><button onClick={() => open('alerts')}>{t("Alerts")}</button><button onClick={() => open('about')}>{t("About")}</button></nav><button className="sign-in" onClick={() => { setAuthRole('NGO'); setAuthMode('signin'); setAuthError(''); open('signin') }}>{t("Sign In")}</button></header>
-      <div className="hero-copy"><div className="eyebrow"><span/> {' '}{t("A bridge to a safer tomorrow")}</div><h1>{t("War")}<span>{t("Bridge")}</span></h1><h2>{t("Find help.")}{' '}<span>{t("Stay safe.")}</span></h2><p>{t("Verified shelters, food, healthcare and more —")}<br className="desktop-break"/> {' '}{t("for people in need.")}</p><div className="hero-actions"><button className="primary purple-button" onClick={() => open('shelters')}>{t("Find Shelters")}{' '}<Icon name="arrow" size={17}/></button><button className="sos-button" onClick={() => open('sos')}><Icon name="alert" size={22}/> {' '}{t("Emergency SOS")}</button></div><div className="trust-row"><div><span className="trust-icon"><Icon name="shield" size={24}/></span><span>{t("Verified")}<br/>{t("Shelters")}</span></div><div><span className="trust-icon"><Icon name="people" size={24}/></span><span>{t("Trusted")}<br/>{t("NGOs & Hosts")}</span></div><div><span className="trust-icon"><Icon name="bolt" size={24}/></span><span>{t("Real-Time")}<br/>{t("Alerts")}</span></div></div></div>
-      <span className="landing-footnote"><span className="live-dot"/> {' '}{t("Human connection. Real hope.")}</span>
+      <div className="landing-image" />
+      <div className="landing-shade" />
+      <header className="landing-nav">
+        <a className="landing-brand" href="#home" aria-label={t("WarBridge home")}><Logo label={t('WarBridge')}/></a>
+        <nav aria-label={t("Public navigation")}>
+          <a href="#how-it-works">{t("How it works")}</a>
+          <a href="#capabilities">{t("Capabilities")}</a>
+          <a href="#who-we-serve">{t("Who we serve")}</a>
+          <button onClick={() => open('accommodations')}>{t("Host stays")}</button>
+          <button onClick={() => open('services')}>{t("Services")}</button>
+          <button onClick={() => open('alerts')}>{t("Alerts")}</button>
+          <button onClick={() => open('about')}>{t("About")}</button>
+        </nav>
+        <div className="landing-auth">
+          <button className="landing-login" onClick={() => openAuth('DISPLACED', 'signin')}>{t("Sign In")}</button>
+          <button className="landing-register" onClick={() => openAuth('DISPLACED', 'register')}>{t("Register")}</button>
+        </div>
+      </header>
+      <div className="landing-hero" id="home">
+        <div className="hero-copy">
+          <div className="eyebrow"><span/>{t("Community-led crisis coordination")}</div>
+          <h1>{t("Support starts with")}<br/><span>{t("a connection.")}</span></h1>
+          <p>{t("Find shelters, host stays, essential services and community updates. WarBridge helps people and local partners coordinate support through one shared platform.")}</p>
+          <div className="hero-actions">
+            <button className="primary purple-button" onClick={() => open('shelters')}>{t("Find Shelters")}<Icon name="arrow" size={17}/></button>
+            <button className="sos-button" onClick={() => open('sos')}><Icon name="alert" size={20}/>{t("Emergency SOS")}</button>
+          </div>
+          <p className="hero-safety-note">{t("WarBridge is not an emergency service. Contact local emergency services when appropriate.")}</p>
+        </div>
+        <aside className="hero-visual" aria-label={t("How WarBridge connects people and local support")}>
+          <div className="hero-visual-heading"><span className="hero-visual-mark"><Icon name="heart" size={20}/></span><div><strong>{t("A platform for coordination")}</strong><span>{t("People, resources and local partners")}</span></div></div>
+          <div className="connection-map" aria-hidden="true">
+            <svg viewBox="0 0 360 178" fill="none">
+              <path d="M75 89h92M193 89h92M180 63V30M180 115v34" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 6"/>
+              <circle cx="180" cy="89" r="31" fill="#17132f" stroke="#9c7aff" strokeWidth="2"/>
+              <circle cx="49" cy="89" r="25" fill="#111c30" stroke="#6383b6"/>
+              <circle cx="311" cy="89" r="25" fill="#111c30" stroke="#6383b6"/>
+              <circle cx="180" cy="20" r="20" fill="#111c30" stroke="#6383b6"/>
+              <circle cx="180" cy="158" r="20" fill="#111c30" stroke="#6383b6"/>
+            </svg>
+            <span className="connection-icon connection-center"><Icon name="heart" size={22}/></span>
+            <span className="connection-icon connection-left"><Icon name="people" size={20}/></span>
+            <span className="connection-icon connection-right"><Icon name="home" size={20}/></span>
+            <span className="connection-icon connection-top"><Icon name="medical" size={17}/></span>
+            <span className="connection-icon connection-bottom"><Icon name="alert" size={17}/></span>
+          </div>
+          <div className="hero-visual-caption"><span className="live-dot"/>{t("Human decisions. Shared information. Local response.")}</div>
+        </aside>
+      </div>
+      <div className="landing-footnote"><Icon name="shield" size={15}/>{t("Human-led support. Privacy-aware coordination.")}</div>
     </section>
+
+    <div className="landing-content" hidden={view !== 'home'}>
+      <section className="landing-section how-section" id="how-it-works" aria-labelledby="how-title">
+        <div className="landing-section-heading">
+          <span className="section-kicker">{t("A clear path to coordination")}</span>
+          <h2 id="how-title">{t("How WarBridge works")}</h2>
+          <p>{t("A shared place to find resources, connect with local partners and coordinate next steps.")}</p>
+        </div>
+        <div className="process-grid">
+          <article className="process-step"><span className="process-number">{'01'}</span><span className="process-icon"><Icon name="search" size={22}/></span><h3>{t("Find support")}</h3><p>{t("Browse public shelters, host stays, services and community alerts. Sign in to submit a support request.")}</p><button className="section-link" onClick={() => open('shelters')}>{t("Explore resources")}<Icon name="arrow" size={15}/></button></article>
+          <article className="process-step"><span className="process-number">{'02'}</span><span className="process-icon"><Icon name="people" size={22}/></span><h3>{t("Connect with partners")}</h3><p>{t("NGOs and hosts can apply to participate. An administrator reviews partner accounts before partner actions are enabled.")}</p><button className="section-link" onClick={() => openAuth('NGO', 'register')}>{t("Join as a partner")}<Icon name="arrow" size={15}/></button></article>
+          <article className="process-step"><span className="process-number">{'03'}</span><span className="process-icon"><Icon name="shield" size={22}/></span><h3>{t("Coordinate with care")}</h3><p>{t("Partners review requests and make decisions. Sensitive contact and location details are handled through the platform's access rules.")}</p><button className="section-link" onClick={() => open('about')}>{t("Our approach")}<Icon name="arrow" size={15}/></button></article>
+        </div>
+      </section>
+
+      <section className="landing-section capabilities-section" id="capabilities" aria-labelledby="capabilities-title">
+        <div className="landing-section-heading">
+          <span className="section-kicker">{t("One platform. Practical tools.")}</span>
+          <h2 id="capabilities-title">{t("Built around real support workflows")}</h2>
+        </div>
+        <div className="capability-grid">
+          <article className="capability-card"><Icon name="home" size={23}/><h3>{t("Resource discovery")}</h3><p>{t("Explore administrator-approved shelters and stays, plus available services and community alerts.")}</p><button onClick={() => open('shelters')}>{t("Browse shelters")}<Icon name="arrow" size={14}/></button></article>
+          <article className="capability-card"><Icon name="requests" size={23}/><h3>{t("Requests and follow-up")}</h3><p>{t("Submit support requests and follow their status. Hosts and NGOs can review and respond to requests.")}</p><button onClick={() => openAuth('DISPLACED', 'signin')}>{t("Sign in to continue")}<Icon name="arrow" size={14}/></button></article>
+          <article className="capability-card"><Icon name="megaphone" size={23}/><h3>{t("Local updates")}</h3><p>{t("View community alerts and find service information published by participating organizations.")}</p><button onClick={() => open('alerts')}>{t("View alerts")}<Icon name="arrow" size={14}/></button></article>
+        </div>
+      </section>
+
+      <section className="landing-section audience-section" id="who-we-serve" aria-labelledby="audience-title">
+        <div className="landing-section-heading">
+          <span className="section-kicker">{t("Different roles. Shared purpose.")}</span>
+          <h2 id="audience-title">{t("Who WarBridge is for")}</h2>
+          <p>{t("People and organizations use the platform in different ways, with human review at the center.")}</p>
+        </div>
+        <div className="audience-grid">
+          <article className="audience-card"><Icon name="user" size={22}/><h3>{t("People seeking support")}</h3><p>{t("Browse available resources, request support and keep track of your requests.")}</p><button onClick={() => openAuth('DISPLACED', 'register')}>{t("Register for support")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("NGOs and service providers")}</h3><p>{t("Apply for partner access, publish services and coordinate requests after administrator review.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register an organization")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="home" size={22}/><h3>{t("Hosts")}</h3><p>{t("Apply to offer accommodation and manage incoming requests after administrator review.")}</p><button onClick={() => openAuth('HOST', 'register')}>{t("Register as a host")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="shield" size={22}/><h3>{t("Administrators")}</h3><p>{t("Review partner applications and listings, and oversee platform reports and SOS requests.")}</p><button onClick={() => openAuth('ADMIN', 'signin')}>{t("Administrator sign in")}<Icon name="arrow" size={14}/></button></article>
+        </div>
+      </section>
+
+      <section className="landing-values" aria-labelledby="values-title">
+        <div className="values-copy"><span className="section-kicker">{t("Why WarBridge")}</span><h2 id="values-title">{t("Coordination, with people at the center.")}</h2><p>{t("WarBridge helps communities share information and organize support. It does not replace emergency services, independent identity checks or the judgment of trained people.")}</p><button className="section-link" onClick={() => open('about')}>{t("Read about WarBridge")}<Icon name="arrow" size={15}/></button></div>
+        <div className="values-points">
+          <div><span><Icon name="shield" size={19}/></span><p><strong>{t("Privacy-aware by design")}</strong>{t("Sensitive request details are restricted until an authorized partner can access them.")}</p></div>
+          <div><span><Icon name="people" size={19}/></span><p><strong>{t("Human review matters")}</strong>{t("Partner approval is a manual administrator decision, not independent identity verification.")}</p></div>
+          <div><span><Icon name="alert" size={19}/></span><p><strong>{t("Clear about limitations")}</strong>{t("SOS response depends on real staffing and notification configuration.")}</p></div>
+        </div>
+      </section>
+
+      <footer className="landing-footer">
+        <a className="landing-brand" href="#home" aria-label={t("WarBridge")}><Logo label={t('WarBridge')}/></a>
+        <p>{t("A community coordination platform for finding and organizing local support.")}</p>
+        <nav aria-label={t("Footer navigation")}>
+          <button onClick={() => open('shelters')}>{t("Shelters")}</button>
+          <button onClick={() => open('services')}>{t("Services")}</button>
+          <button onClick={() => open('helplines')}>{t("Safety helplines")}</button>
+          <button onClick={() => open('about')}>{t("About and safety")}</button>
+        </nav>
+        <small>{t("WarBridge is not a replacement for local emergency services.")}</small>
+      </footer>
+    </div>
 
     <section className="panel dashboard green" hidden={view !== 'displaced'} aria-label={t("Displaced user dashboard")}>
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
