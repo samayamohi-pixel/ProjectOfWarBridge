@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveApiBaseUrl } from '../src/apiBaseUrl.ts'
+import { joinApiUrl, resolveApiBaseUrl } from '../src/apiBaseUrl.ts'
 
 test('empty configuration preserves relative API requests for local proxying', () => {
   assert.equal(resolveApiBaseUrl(undefined), '')
@@ -38,4 +38,9 @@ test('rejects credentials, API paths, queries, and fragments', () => {
   ]) {
     assert.throws(() => resolveApiBaseUrl(value), /VITE_API_BASE_URL/)
   }
+})
+
+test('joins API paths without duplicate boundary slashes and preserves the local proxy', () => {
+  assert.equal(joinApiUrl('', '/api/csrf'), '/api/csrf')
+  assert.equal(joinApiUrl('https://api.example.com/', '///api/csrf'), 'https://api.example.com/api/csrf')
 })

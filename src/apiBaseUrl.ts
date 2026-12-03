@@ -26,3 +26,10 @@ export function resolveApiBaseUrl(configuredUrl: string | undefined): string {
 
   return parsedUrl.origin
 }
+
+export function joinApiUrl(baseUrl: string, path: string): string {
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, '')
+  const normalizedPath = `/${path.replace(/^\/+/, '')}`
+
+  return `${normalizedBaseUrl}${normalizedPath}`
+}

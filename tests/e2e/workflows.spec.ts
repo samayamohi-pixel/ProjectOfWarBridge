@@ -155,6 +155,7 @@ test('runs NGO shelter and service publishing, moderation, request, and rating w
   const city = `Shelter City ${Date.now()}`
   await page.getByLabel('City', { exact: true }).first().fill(city)
   await page.getByLabel('Area', { exact: true }).fill('Central')
+  await page.getByLabel('Phone', { exact: true }).fill('555-0100')
   await page.getByLabel('Address', { exact: true }).first().fill('Private address')
   await page.getByLabel('Beds available', { exact: true }).fill('3')
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click()
@@ -216,6 +217,56 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   await expect(request).toBeVisible()
   await request.getByRole('button', { name: 'Accept', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('Request accepted')
+})
+
+test('searches shelters and accommodations by case-insensitive city and area', async ({ page }) => {
+  const shelters = [{
+    id: 900001,
+    name: 'Search Test Shelter',
+    city: 'Riverbend City',
+    area: 'North Quarter',
+    beds_available: 3,
+    women_safe: 1,
+    rating: 0,
+    rating_count: 0,
+    updated_at: new Date().toISOString(),
+  }]
+  let accommodations = [{
+    id: 900002,
+    city: 'Lakeview City',
+    area: 'East Village',
+    rooms_available: 2,
+    women_only: 0,
+    description: null,
+    updated_at: new Date().toISOString(),
+  }]
+  await page.route('**/api/public/shelters', route => route.fulfill({ json: { shelters } }))
+  await page.route('**/api/public/accommodations', route => route.fulfill({ json: { accommodations } }))
+  await page.reload()
+
+  await page.getByRole('button', { name: 'Find Shelters', exact: true }).click()
+  const shelterSearch = page.getByRole('textbox', { name: 'Search by city...' })
+  const shelter = page.locator('.listing').filter({ hasText: 'Search Test Shelter' })
+  await shelterSearch.fill('  rIvErBeNd CiTy  ')
+  await expect(shelter).toBeVisible()
+  await shelterSearch.fill('  nOrTh QuArTeR  ')
+  await expect(shelter).toBeVisible()
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+
+  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Host stays', exact: true }).click()
+  const accommodationSearch = page.getByRole('textbox', { name: 'Search by city...' })
+  const accommodation = page.locator('.listing').filter({ hasText: 'Lakeview City' })
+  await accommodationSearch.fill('  lAkEvIeW CiTy  ')
+  await expect(accommodation).toBeVisible()
+  await accommodationSearch.fill('  eAsT vIlLaGe  ')
+  await expect(accommodation).toBeVisible()
+
+  accommodations = []
+  await page.reload()
+  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Host stays', exact: true }).click()
+  await expect(page.getByText('No verified host stays are currently available.')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Search by city...' }).fill('Unknown Place')
+  await expect(page.getByText('No accommodations found for this location.')).toBeVisible()
 })
 
 test('submits SOS and keeps caller details private until a verified NGO claims it', async ({ page }) => {
