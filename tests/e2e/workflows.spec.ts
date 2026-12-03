@@ -95,6 +95,7 @@ async function submitRequestAndComplete(
   await signIn(page, hub, roleName, partnerEmail, partnerHeading)
   const request = page.locator('.request-row:visible').first()
   await expect(request).toBeVisible()
+  await expect(request.locator('.request-info small')).toHaveText(/.+·\s*Pending\s*·\s.+/)
   await request.getByRole('button', { name: 'Accept', exact: true }).click()
   await expect(page.locator('.toast[role="status"]')).toContainText('Request accepted')
   await expect(request.getByRole('button', { name: 'Complete', exact: true })).toBeVisible()
@@ -138,6 +139,15 @@ test('matches registration password rules and supports password visibility', asy
   await page.getByRole('button', { name: 'Show password' }).click()
   await expect(password).toHaveAttribute('type', 'text')
   await expect(page.getByRole('button', { name: 'Hide password' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('distinguishes implemented capabilities from planned integrations', async ({ page }) => {
+  const capabilities = page.getByRole('region', { name: 'Current capabilities and planned integrations' })
+  await expect(capabilities.getByRole('heading', { name: 'Available now' })).toBeVisible()
+  await expect(capabilities).toContainText('SOS submission and privacy-controlled claim and escalation workflows')
+  await expect(capabilities.getByRole('heading', { name: 'Planned / not yet connected' })).toBeVisible()
+  await expect(capabilities).toContainText('Physical inventory management and resource allocation')
+  await expect(capabilities).toContainText('TextBee/SMS notifications')
 })
 
 test('runs NGO shelter and service publishing, moderation, request, and rating workflows', async ({ page }) => {

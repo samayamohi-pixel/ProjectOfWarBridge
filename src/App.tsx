@@ -1110,6 +1110,32 @@ export default function App() {
           <article className="capability-card"><Icon name="requests" size={23}/><h3>{t("Requests and follow-up")}</h3><p>{t("Submit support requests and follow their status. Hosts and NGOs can review and respond to requests.")}</p><button onClick={() => openAuth('DISPLACED', 'signin')}>{t("Sign in to continue")}<Icon name="arrow" size={14}/></button></article>
           <article className="capability-card"><Icon name="megaphone" size={23}/><h3>{t("Local updates")}</h3><p>{t("View community alerts and find service information published by participating organizations.")}</p><button onClick={() => open('alerts')}>{t("View alerts")}<Icon name="arrow" size={14}/></button></article>
         </div>
+        <div className="implementation-status" role="region" aria-label={t("Current capabilities and planned integrations")}>
+          <section className="implementation-card implemented">
+            <h3>{t("Available now")}</h3>
+            <ul>
+              <li>{t("Public discovery of shelters, accommodation, services and alerts")}</li>
+              <li>{t("Shelter and accommodation requests with status tracking")}</li>
+              <li>{t("Provider listing, service, alert and request-management workflows")}</li>
+              <li>{t("SOS submission and privacy-controlled claim and escalation workflows")}</li>
+              <li>{t("Admin verification, moderation, reports, audit history and live analytics")}</li>
+            </ul>
+          </section>
+          <section className="implementation-card planned">
+            <h3>{t("Planned / not yet connected")}</h3>
+            <p>{t("These need backend or role work, external integration, or provider credentials. They are not operational in this app.")}</p>
+            <ul>
+              <li>{t("Physical inventory management and resource allocation")}</li>
+              <li>{t("Automated resource matching")}</li>
+              <li>{t("AI inventory analysis, request categorization and duplicate detection")}</li>
+              <li>{t("AI-assisted organization-document verification")}</li>
+              <li>{t("Admin database assistant, anomaly detection and AI-generated reports")}</li>
+              <li>{t("TextBee/SMS notifications")}</li>
+              <li>{t("Missed-call information retrieval")}</li>
+              <li>{t("A separate Service Provider role")}</li>
+            </ul>
+          </section>
+        </div>
       </section>
 
       <section className="landing-section audience-section" id="who-we-serve" aria-labelledby="audience-title">
@@ -1165,11 +1191,22 @@ export default function App() {
       <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? [['home', 'Dashboard'], ['requests', 'Help Requests'], ['home', 'Accommodations'], ['settings', 'Settings']] : [['home', 'Dashboard'], ['home', 'Help Requests'], ['alert', 'SOS Queue'], ['bed', 'Shelters'], ['medical', 'Services'], ['megaphone', 'Alerts'], ['report', 'Reports'], ['settings', 'Settings']]}/>
       <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{authUser?.role === 'HOST' ? t("Host Dashboard") : t("NGO Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p></div></div>
         <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
+        <div className="surface inventory-status">
+          <h3>{t("Inventory management is not yet connected.")}</h3>
+          <p>{t("Bed and room figures are listing capacity only. Physical supplies and resource allocations are not tracked here.")}</p>
+        </div>
         <div className="ngo-middle" ref={partnerWorkspaceRef} tabIndex={-1} role="region" aria-label={t("Partner management workspace")}><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-filters data-filters">
           <label><span>{t("Search requests")}</span><input aria-label={t("Search incoming requests")} value={requestSearch} onChange={event => setRequestSearch(event.target.value)}/></label>
           <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
           <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category} value={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
-        </div><div className="request-list">{roleDataState.status !== 'ready' ? renderRoleDataState() : requests.length === 0 ? <p className="empty-state">{t("No incoming requests.")}</p> : filteredIncomingRequests.length ? filteredIncomingRequests.map(request => <div className="request-row" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}><span className={`request-icon ${request.urgent ? 'urgent' : ''}`}>{request.urgent ? t("SOS") : <Icon name={request.icon} size={28}/>}</span><div className="request-info"><strong>{request.title}{request.urgent && <i/>}</strong><small>{request.city} {' '}{t("·")}{' '}{request.status ? t(request.status) : request.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View")}</button>{request.sos ? <button className={`accept-button ${request.accepted ? 'accepted' : ''}`} disabled={request.accepted} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button> : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></> : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : <span className="verified-tag">{t(request.status || 'Unknown')}</span>}</div>) : <p className="empty-state">{t("No incoming requests match these filters.")}</p>}</div></div>
+        </div><div className="request-list">{roleDataState.status !== 'ready' ? renderRoleDataState() : requests.length === 0 ? <p className="empty-state">{t("No incoming requests.")}</p> : filteredIncomingRequests.length ? filteredIncomingRequests.map(request => <div className="request-row" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}><span className={`request-icon ${request.urgent ? 'urgent' : ''}`}>{request.urgent ? t("SOS") : <Icon name={request.icon} size={28}/>}</span><div className="request-info"><strong>{request.title}{request.urgent && <i/>}</strong><small>{request.city} {' '}{t("·")}{' '}{t(request.status || 'Unknown')} {' '}{t("·")}{' '}{request.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View")}</button>{request.sos ? <button className={`accept-button ${request.accepted ? 'accepted' : ''}`} disabled={request.accepted} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button> : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></> : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : <span className="verified-tag">{t(request.status || 'Unknown')}</span>}</div>) : <p className="empty-state">{t("No incoming requests match these filters.")}</p>}</div></div>
+          {authUser?.role === 'NGO' && <section className="surface partner-sos-panel" aria-labelledby="partner-sos-title">
+            <h3 id="partner-sos-title">{t("SOS queue")}</h3>
+            {roleDataState.status === 'ready' ? <p>{t("Unresolved SOS requests")}{t(":")} {' '}{formatNumber(requests.filter(request => request.sos).length)}</p> : renderRoleDataState()}
+            <p>{t("Caller details remain private until a verified NGO claims the request.")}</p>
+            <button className="outline-button" disabled={roleDataState.status !== 'ready'} onClick={() => open('sos-queue')}>{t("Open SOS queue")}</button>
+          </section>}
+          <div className="provider-section-heading"><h3>{t("Partner listings and publishing")}</h3><p>{t("Manage only the shelters, accommodation, services and alerts supported by this account.")}</p></div>
           {authUser?.role === 'HOST' || authUser?.role === 'NGO' ? <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label>{authUser.role === 'NGO' && <label>{t("Phone")}<input required type="tel" autoComplete="tel" maxLength={40} value={listingPhone} onChange={event => setListingPhone(event.target.value)}/></label>}<label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit for review")}</button>{!authUser.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form> : null}
           {authUser?.role === 'NGO' && <>
             <form className="surface post-alert" onSubmit={createService}>
@@ -1195,6 +1232,8 @@ export default function App() {
               {!authUser.verified && <small>{t("Administrator verification is required to post alerts.")}</small>}
             </form>
           </>}
+          {ownedListings.length > 0 && <div className="provider-section-heading"><h3>{t("Your existing listings")}</h3><p>{t("Review listing status and update details or availability.")}</p></div>}
+          {ownedListings.length === 0 && roleDataState.status === 'ready' && <p className="surface empty-state">{t("No listings are managed by this account yet.")}</p>}
           {ownedListings.map(listing => <form className="surface post-alert" key={`${listing.listing_type}-${listing.id}`} onSubmit={event => updateOwnedListing(event, listing)}>
             <h3>{t("Edit")}{' '}{listing.listing_type}{t(":")}{' '}{listing.name || listing.area}</h3>
             <span className={listing.verified && !listing.blocked ? 'verified-tag' : 'pending-tag'}>{listing.blocked ? t("Blocked") : listing.closed ? t("Closed") : listing.verified ? t("Public") : t("Pending admin review")}</span>
