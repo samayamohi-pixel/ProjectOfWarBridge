@@ -23,16 +23,32 @@ async function register(page: Page, _hub: string, roleName: string) {
   const email = uniqueEmail(name)
   const audience = roleName === 'NGO' ? 'Resource Providers' : roleName === 'Host' ? 'Service Providers' : 'Civilians'
   const registrationAction = roleName === 'NGO'
-    ? 'Register as an NGO'
+    ? 'Register as a resource provider'
     : roleName === 'Host'
-      ? 'Register as an accommodation host'
+      ? 'Register as an accommodation provider'
       : 'Register for support'
   await page.locator('.audience-card').filter({ hasText: audience }).getByRole('button', { name: registrationAction, exact: true }).click()
-  await page.getByLabel(roleName === 'NGO' ? 'NGO name or email' : roleName === 'Host' ? 'Host name or email' : 'Name or email').fill(name)
+  if (roleName === 'Host') {
+    const typePicker = page.getByRole('combobox', { name: 'Service Provider type' })
+    await expect(typePicker.locator('option')).toHaveText([
+      'Hospital / Medical Organisation',
+      'Shelter Operator',
+      'Accommodation Provider',
+      'Transport Provider',
+      'Relief Volunteer',
+      'Local Supplier',
+    ])
+    await expect(page.getByText('Provider type selection is for this interface only and is not saved or sent to the backend.')).toBeVisible()
+  }
+  await page.getByLabel(roleName === 'NGO' ? 'Resource Provider name or email' : roleName === 'Host' ? 'Service Provider name or email' : 'Name or email').fill(name)
   await page.getByLabel('Contact email').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(testPassword())
+  const registrationRequest = page.waitForRequest(request => request.url().includes('/api/auth/register') && request.method() === 'POST')
   await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page.getByRole('heading', { name: roleName === 'NGO' ? 'NGO Dashboard' : roleName === 'Host' ? 'Host Dashboard' : 'Welcome back!' })).toBeVisible()
+  const payload = (await registrationRequest).postDataJSON() as Record<string, unknown>
+  expect(payload.role).toBe(roleName === 'NGO' ? 'NGO' : roleName === 'Host' ? 'HOST' : 'DISPLACED')
+  expect(payload).not.toHaveProperty('provider_type')
+  await expect(page.getByRole('heading', { name: roleName === 'NGO' ? 'Resource Provider Dashboard' : roleName === 'Host' ? 'Service Provider Hub' : 'Welcome back!' })).toBeVisible()
   return { name, email }
 }
 
@@ -44,8 +60,9 @@ async function signOut(page: Page, name: string) {
 
 async function signIn(page: Page, _hub: string, roleName: string, email: string, expectedHeading: string) {
   await page.getByRole('button', { name: 'Sign In', exact: true }).click()
-  await page.getByRole('tab', { name: roleName === 'Displaced' ? 'Displaced' : roleName, exact: true }).click()
-  await page.getByLabel(roleName === 'NGO' ? 'NGO name or email' : roleName === 'Host' ? 'Host name or email' : roleName === 'Administrator' ? 'Administrator username or email' : 'Name or email').fill(email)
+  const accountType = roleName === 'Displaced' ? 'Civilian' : roleName === 'NGO' ? 'Resource Provider' : roleName === 'Host' ? 'Service Provider' : roleName
+  await page.getByRole('tab', { name: accountType, exact: true }).click()
+  await page.getByLabel(roleName === 'NGO' ? 'Resource Provider name or email' : roleName === 'Host' ? 'Service Provider name or email' : roleName === 'Administrator' ? 'Administrator username or email' : 'Name or email').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(roleName === 'Administrator' ? process.env.WARBRIDGE_E2E_ADMIN_PASSWORD! : testPassword())
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('heading', { name: expectedHeading })).toBeVisible()
@@ -150,6 +167,40 @@ test('distinguishes implemented capabilities from planned integrations', async (
   await expect(capabilities).toContainText('TextBee/SMS notifications')
 })
 
+test('provides honest Resource Provider inventory and matching workspaces', async ({ page }) => {
+  await register(page, 'Resource Provider Hub', 'NGO')
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible()
+  await expect(page.getByText('No inventory data available yet.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add resource' })).toBeDisabled()
+  await expect(page.getByRole('columnheader', { name: 'Available quantity' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Inventory AI assistance' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Matching & Allocation', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Matching & Allocation', exact: true })).toBeVisible()
+  await expect(page.getByText('Matching and allocation backend integration required.')).toBeVisible()
+  await expect(page.getByText('There are no matching, allocation or inventory APIs. This screen does not calculate suggestions or create allocations.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Incoming Requests', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Incoming Requests', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Partner management workspace' })).toBeHidden()
+})
+
+test('provides honest administrator intelligence, anomaly, assistant, and report states', async ({ page }) => {
+  await signIn(page, 'Trust & Safety', 'Administrator', process.env.WARBRIDGE_E2E_ADMIN_EMAIL!, 'Admin Panel')
+  await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Anomaly Detection', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No anomaly detection data available.' })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Admin Assistant', exact: true }).click()
+  await expect(page.getByText('Database assistant integration required.')).toBeVisible()
+  await expect(page.getByText('Which areas have the highest demand for food?')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send question' })).toBeDisabled()
+  await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Reports', exact: true }).click()
+  await expect(page.getByText('Report generation requires backend integration.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Generate report' })).toBeDisabled()
+  await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Organisation Verification', exact: true }).click()
+  await expect(page.getByText('AI document verification is not connected.')).toBeVisible()
+})
+
 test('runs NGO shelter and service publishing, moderation, request, and rating workflows', async ({ page }) => {
   const ngo = await register(page, 'Partner Hub', 'NGO')
   await expect(page.getByRole('button', { name: 'Submit for review' })).toBeDisabled()
@@ -160,7 +211,7 @@ test('runs NGO shelter and service publishing, moderation, request, and rating w
   await expect(page.getByText('Total users', { exact: true })).toBeVisible()
   await signOut(page, 'Administrator')
 
-  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'NGO Dashboard')
+  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'Resource Provider Dashboard')
   await expect(page.getByRole('button', { name: 'Submit for review' })).toBeEnabled()
   const city = `Shelter City ${Date.now()}`
   await page.getByLabel('City', { exact: true }).first().fill(city)
@@ -184,7 +235,7 @@ test('runs NGO shelter and service publishing, moderation, request, and rating w
   await approveListing(page, 'Community Kitchen')
   await signOut(page, 'Administrator')
   await page.reload()
-  await submitRequestAndComplete(page, 'Request help', `${city} Community Shelter`, 'Partner Hub', 'NGO', ngo.name, ngo.email, 'NGO Dashboard')
+  await submitRequestAndComplete(page, 'Request help', `${city} Community Shelter`, 'Partner Hub', 'NGO', ngo.name, ngo.email, 'Resource Provider Dashboard')
   await page.getByRole('button', { name: 'Find Help', exact: true }).click()
   await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Services', exact: true }).click()
   await page.getByRole('combobox', { name: 'Filter services by category' }).selectOption('Food')
@@ -198,7 +249,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   await approvePartner(page, host.name)
   await signOut(page, 'Administrator')
 
-  await signIn(page, 'Host Hub', 'Host', host.email, 'Host Dashboard')
+  await signIn(page, 'Host Hub', 'Host', host.email, 'Service Provider Hub')
   const city = `Host City ${Date.now()}`
   await page.getByLabel('City', { exact: true }).first().fill(city)
   await page.getByLabel('Area', { exact: true }).fill('Riverside')
@@ -214,7 +265,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
 
   const displaced = await register(page, 'My Support', 'Displaced')
   await page.getByRole('button', { name: 'Find Help', exact: true }).click()
-  await page.getByRole('button', { name: 'Host stays', exact: true }).click()
+  await page.getByRole('button', { name: 'Accommodations', exact: true }).click()
   const stay = page.locator('.listing').filter({ hasText: city })
   await expect(stay).toBeVisible()
   await stay.getByRole('button', { name: 'Request stay', exact: true }).click()
@@ -222,7 +273,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await signOut(page, displaced.name)
-  await signIn(page, 'Host Hub', 'Host', host.email, 'Host Dashboard')
+  await signIn(page, 'Host Hub', 'Host', host.email, 'Service Provider Hub')
   const request = page.locator('.request-row:visible').first()
   await expect(request).toBeVisible()
   await request.getByRole('button', { name: 'Accept', exact: true }).click()
@@ -287,7 +338,7 @@ test('searches shelters and accommodations by case-insensitive city and area', a
   await expect(shelter).toBeVisible()
   await page.getByRole('button', { name: 'Close dialog' }).click()
 
-  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Host stays', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Accommodations', exact: true }).click()
   const accommodationSearch = page.getByRole('textbox', { name: 'Search by city...' })
   const accommodation = page.locator('.listing').filter({ hasText: 'Lakeview City' })
   await accommodationSearch.fill('  lAkEvIeW CiTy  ')
@@ -297,8 +348,8 @@ test('searches shelters and accommodations by case-insensitive city and area', a
 
   accommodations = []
   await page.reload()
-  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Host stays', exact: true }).click()
-  await expect(page.getByText('No verified host stays are currently available.')).toBeVisible()
+  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Accommodations', exact: true }).click()
+  await expect(page.getByText('No verified accommodations are currently available.')).toBeVisible()
   await page.getByRole('textbox', { name: 'Search by city...' }).fill('Unknown Place')
   await expect(page.getByText('No accommodations found for this location.')).toBeVisible()
 })
@@ -308,7 +359,7 @@ test('submits SOS and keeps caller details private until a verified NGO claims i
   await signOut(page, ngo.name)
   await approvePartner(page, ngo.name)
   await signOut(page, 'Administrator')
-  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'NGO Dashboard')
+  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'Resource Provider Dashboard')
   await page.getByRole('button', { name: 'SOS Queue', exact: true }).click()
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Find Help', exact: true }).click()
@@ -411,7 +462,7 @@ test('publishes a partner alert and displays it publicly', async ({ page }) => {
   await signOut(page, ngo.name)
   await approvePartner(page, ngo.name)
   await signOut(page, 'Administrator')
-  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'NGO Dashboard')
+  await signIn(page, 'Partner Hub', 'NGO', ngo.email, 'Resource Provider Dashboard')
   const title = `E2E food alert ${Date.now()}`
   await page.getByLabel('Title', { exact: true }).fill(title)
   await page.getByLabel('Message', { exact: true }).fill('Community meals are available today.')
@@ -432,7 +483,7 @@ test('supports keyboard focus, accessible dialog states, labels, and reduced mot
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Close dialog' })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
-  await expect(page.getByRole('button', { name: 'Continue as a displaced person' })).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Continue as a civilian' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Close dialog' })).toBeFocused()
 
