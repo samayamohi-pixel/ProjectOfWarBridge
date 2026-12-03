@@ -2,21 +2,15 @@
 
 A responsive React + Vite frontend with a Flask backend implementing the WarBridge workflow. SQLite is available only for explicit local development and tests; production requires PostgreSQL.
 
-## Current deployment
+## Deployment configuration
 
-- Canonical frontend: <https://project-of-war-bridge.vercel.app>
-- Backend API: <https://projectofwarbridge-1.onrender.com>
-- Database: Render PostgreSQL
-- Vercel variable: `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`
-- Render CORS origin: `https://project-of-war-bridge.vercel.app`
-
-`warbridge.vercel.app` currently serves an older, separate static preview containing fictional listings and sample/preview labels. Do not delete, disconnect, or redirect that Vercel project/domain without reviewing ownership and receiving explicit approval. The `project-of-war-bridge.vercel.app` domain is canonical.
+Deployment dashboard settings are managed outside this repository and are not verified here. Configure the deployed frontend's `VITE_API_BASE_URL` with the backend's HTTP(S) origin, and configure the backend CORS allowlist with the exact deployed frontend origin. Do not put database URLs or credentials in frontend settings.
 
 ## Run locally
 
 ```bash
-pnpm install
-pnpm dev
+corepack pnpm install --frozen-lockfile
+corepack pnpm dev
 ```
 
 In a second terminal, set explicit development configuration and start the backend:
@@ -32,7 +26,7 @@ python app.py
 
 The browser talks to the Flask backend through `/api/...`; it never connects to SQLite or PostgreSQL directly. During local development, Vite proxies `/api` requests to `http://127.0.0.1:5000`, so leave `VITE_API_BASE_URL` empty. Start the frontend and backend in separate terminals. The known fallback key is available only in explicit development mode. Never use it in a deployment.
 
-For a separately deployed frontend, set `VITE_API_BASE_URL` to the backend's HTTP(S) origin, for example `https://api.example.com`. Do not put `DATABASE_URL`, `WARBRIDGE_DB`, a PostgreSQL connection string, or any database credential in a `VITE_*` variable because Vite exposes those values to the browser. Configure the backend's `CORS_ALLOWED_ORIGINS` with the exact frontend origin and use `SESSION_COOKIE_SAMESITE=None` only with HTTPS when the frontend and backend are on different sites.
+For a separately deployed frontend, set `VITE_API_BASE_URL` to the backend's HTTP(S) origin, for example `https://api.example.com`. This is public browser configuration, not a secret. Do not put `DATABASE_URL`, `WARBRIDGE_DB`, a PostgreSQL connection string, or any database credential in a `VITE_*` variable because Vite exposes those values to the browser. Configure the backend's `CORS_ALLOWED_ORIGINS` with the exact frontend origin and use `SESSION_COOKIE_SAMESITE=None` only with HTTPS when the frontend and backend are on different sites.
 
 `seed_demo.py` creates fictional sample records for the full walkthrough: demo resident, NGO, host and administrator accounts; pending/completed requests; public and pending listings; a private SOS queue entry; an alert; and an open report. The generated temporary password is for local development only. The command exits before connecting to a database unless `WARBRIDGE_ENV=development`, and demo accounts using `@warbridge.local` cannot sign in outside development/test. Rerunning it leaves existing records unchanged. Never run it against production. Existing records are not automatically removed; obtain a verified backup and explicit approval before any demo-data deletion.
 
@@ -74,7 +68,7 @@ For Render, `$PORT` is supplied by the web service. Confirm the command and serv
 
 ### Database configuration
 
-SQLite remains the default for local development and demo data. For PostgreSQL, install the backend requirements and configure a PostgreSQL connection URL. The app creates missing tables and applies additive, versioned schema migrations when the readiness endpoint or a database-backed API request initializes the database; migrations are not a separate release job. Current data is retained, and migration version 3 adds query indexes. Migration version 4 adds partner verification review metadata and the provider-neutral emergency-notification queue without removing existing records. Take and verify a PostgreSQL backup before a release that may migrate the schema.
+SQLite remains the default for local development and demo data. For PostgreSQL development or production (including a managed provider such as Neon or Render), install the backend requirements and configure the PostgreSQL URL only in the backend environment. The app creates missing tables and applies additive, versioned schema migrations when the readiness endpoint or a database-backed API request initializes the database; migrations are not a separate release job. Current data is retained, and migration version 3 adds query indexes. Migration version 4 adds partner verification review metadata and the provider-neutral emergency-notification queue without removing existing records. Take and verify a PostgreSQL backup before a release that may migrate the schema.
 
 Development can use either SQLite or PostgreSQL:
 
@@ -90,7 +84,7 @@ $env:WARBRIDGE_DB_POOL_SIZE = "5"
 $env:WARBRIDGE_DB_CONNECTION_TIMEOUT = "10"
 ```
 
-In production, set `WARBRIDGE_DATABASE_URL` (or server-side `DATABASE_URL`) to the PostgreSQL URL. Keep it only in Render's private backend environment; it must never be set in Vercel or a `VITE_*` variable. In tests, only `WARBRIDGE_TEST_DATABASE_URL` is used for PostgreSQL, and it is rejected if it matches the production URL. SQLite at `WARBRIDGE_DB` is allowed only in explicit development/test mode.
+In production, set `WARBRIDGE_DATABASE_URL` (or server-side `DATABASE_URL`) to the PostgreSQL URL in the hosting provider's private backend environment; it must never be set in Vercel or a `VITE_*` variable. In tests, only `WARBRIDGE_TEST_DATABASE_URL` is used for PostgreSQL, and it is rejected if it matches the production URL. SQLite at `WARBRIDGE_DB` is allowed only in explicit development/test mode.
 
 ### Local PostgreSQL integration tests
 
@@ -107,11 +101,11 @@ $env:SECRET_KEY = (python -c "import secrets; print(secrets.token_hex(32))")
 python -m unittest discover -s tests -p "test_postgres.py" -v
 python run_tests.py
 node --test tests/frontend-localization.test.mjs
-npx tsc --noEmit
-pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
-pnpm test:e2e
-pnpm build
+corepack pnpm exec tsc --noEmit
+corepack pnpm install --frozen-lockfile
+corepack pnpm exec playwright install chromium
+corepack pnpm test:e2e
+corepack pnpm build
 docker compose down -v
 ```
 
@@ -195,8 +189,8 @@ Run the focused localization checks and frontend type/build checks with:
 
 ```powershell
 node --test tests/frontend-api-url.test.mjs tests/frontend-localization.test.mjs
-npx tsc --noEmit
-pnpm build
+corepack pnpm exec tsc --noEmit
+corepack pnpm build
 ```
 
 ### Identity verification adapter
@@ -221,14 +215,14 @@ CORS_ALLOWED_ORIGINS=https://your-preview.example
 SESSION_COOKIE_SAMESITE=None
 ```
 
-`FRAME_ANCESTORS` accepts `'none'` (the default), `'self'`, or comma-separated HTTP(S) origins. `CORS_ALLOWED_ORIGINS` accepts comma-separated HTTP(S) origins. Cross-site session cookies require HTTPS, `HTTPS_ONLY=1`, and `SESSION_COOKIE_SAMESITE=None`; the application rejects `SameSite=None` without secure cookies. In production, set `CORS_ALLOWED_ORIGINS=https://project-of-war-bridge.vercel.app` only. The frontend sends credentials, and the backend responds with credentialed CORS headers only for this explicit allowlist.
+`FRAME_ANCESTORS` accepts `'none'` (the default), `'self'`, or comma-separated HTTP(S) origins. `CORS_ALLOWED_ORIGINS` accepts comma-separated HTTP(S) origins. Cross-site session cookies require HTTPS, `HTTPS_ONLY=1`, and `SESSION_COOKIE_SAMESITE=None`; the application rejects `SameSite=None` without secure cookies. In production, set `CORS_ALLOWED_ORIGINS` to the exact frontend origin only. The frontend sends credentials, and the backend responds with credentialed CORS headers only for this explicit allowlist.
 
 ## Production operational requirements
 
 These are recommended operational settings, not claims that a provider feature is configured:
 
-- **Render environment:** `WARBRIDGE_ENV=production`, `HTTPS_ONLY=1`, a private `SECRET_KEY` of at least 32 random characters, `WARBRIDGE_DATABASE_URL` (private PostgreSQL URL), `CORS_ALLOWED_ORIGINS=https://project-of-war-bridge.vercel.app`, and `SESSION_COOKIE_SAMESITE=None`. Keep emergency/identity providers disabled until separately configured and reviewed.
-- **Vercel environment:** `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com`. Every `VITE_*` value is bundled into browser code. Never put database credentials or private keys in Vercel. Any Vercel environment-variable change requires a new deployment.
+- **Backend host (for example, Render):** `WARBRIDGE_ENV=production`, `HTTPS_ONLY=1`, a private `SECRET_KEY` of at least 32 random characters, `WARBRIDGE_DATABASE_URL` (private PostgreSQL URL), an exact `CORS_ALLOWED_ORIGINS` frontend origin, and `SESSION_COOKIE_SAMESITE=None`. Keep emergency/identity providers disabled until separately configured and reviewed.
+- **Frontend host (for example, Vercel):** set `VITE_API_BASE_URL` to the backend HTTP(S) origin, such as `https://api.example.com`. Every `VITE_*` value is bundled into browser code. Never put database credentials or private keys in the frontend host. Any environment-variable change requires a new deployment.
 - **No deployment settings are changed by repository edits.** Confirm the active values in each provider's private dashboard; this repo has no checked-in `vercel.json` or `render.yaml`.
 
 ### Vercel frontend settings
@@ -239,11 +233,11 @@ The following values are derived from this repository and are the expected proje
 | --- | --- |
 | Root directory | Repository root |
 | Framework preset | Vite |
-| Install command | `pnpm install --frozen-lockfile` |
-| Build command | `pnpm build` |
+| Install command | `corepack pnpm install --frozen-lockfile` |
+| Build command | `corepack pnpm build` |
 | Output directory | `dist` |
 | Production branch | `main` (confirm in Vercel; no Vercel settings were inspected) |
-| Production environment variable | `VITE_API_BASE_URL=https://projectofwarbridge-1.onrender.com` |
+| Production environment variable | `VITE_API_BASE_URL=https://api.example.com` (replace with the configured backend origin) |
 
 `VITE_API_BASE_URL` is public browser configuration, not a secret. Do not add a database URL, password, or private token to any `VITE_*` variable. If preview deployments need API access, give them a deliberate backend origin and add only that exact origin to the backend CORS allowlist; never use a wildcard. Vercel environment-variable changes require a new deployment.
 
@@ -270,7 +264,7 @@ Configure these values in Render's private service environment. The database URL
 | `HTTPS_ONLY` | `1` |
 | `SECRET_KEY` | Private randomly generated value, at least 32 characters |
 | `WARBRIDGE_DATABASE_URL` or `DATABASE_URL` | Render PostgreSQL URL, private to the backend |
-| `CORS_ALLOWED_ORIGINS` | `https://project-of-war-bridge.vercel.app` only |
+| `CORS_ALLOWED_ORIGINS` | The exact deployed frontend origin only |
 | `SESSION_COOKIE_SAMESITE` | `None` for the cross-site frontend/API session; requires HTTPS |
 | `WARBRIDGE_EMERGENCY_PROVIDER` | `disabled` until an approved real provider is implemented and tested |
 | `WARBRIDGE_VERIFICATION_PROVIDER` | `disabled` until an approved real provider is implemented and tested |
@@ -337,14 +331,22 @@ The app cannot determine identity or intent. NGOs, hosts, and shelters must make
 
 The Make environment already manages the preview server.
 
-- `pnpm build` — production frontend build
-- `pnpm format` — project formatter
-- `python run_tests.py` — backend regression tests; fails on skipped tests
-- `node --test tests/frontend-localization.test.mjs` — localization behavior and English-key coverage
-- `pnpm test:e2e` — Playwright user workflows, accessibility, responsive, reduced-motion, and RTL checks
-- `npx tsc --noEmit` — frontend type check
+- `python run_tests.py` — full backend regression suite; requires the disposable PostgreSQL test service above and fails on skipped tests
+- `node --test tests/frontend-api-url.test.mjs tests/frontend-localization.test.mjs` — API URL and localization behavior
+- `corepack pnpm exec tsc --noEmit` — frontend type check
+- `corepack pnpm build` — production frontend build
+- `corepack pnpm test:e2e` — Playwright workflows, accessibility, responsive, reduced-motion, and RTL checks; uses a temporary SQLite database
+- `corepack pnpm format` — project formatter
 
-Copy `.env.example` to a local, untracked environment file or set the variables in your shell. The sample contains placeholders only; do not commit a real secret or recipient address.
+Set local environment variables in your shell or a private, untracked local file after reviewing `.env.example`; do not assume deployment examples match your environment. Never commit environment files, credentials, or real recipient addresses.
+
+## External setup and integration limits
+
+- **Neon/PostgreSQL:** Provision and configure the database separately. PostgreSQL integration tests use the disposable local PostgreSQL service, never a production or Neon database.
+- **Render/Vercel:** Service creation, domains, environment variables, CORS allowlists, and deployments must be configured and verified in the provider dashboards. This repository does not include deployment manifests or change provider settings.
+- **SMS/TextBee:** The backend has a provider-neutral emergency-notification adapter, but no TextBee integration or production SMS credentials are configured. The default provider is disabled; the development mock does not contact anyone.
+- **AI providers:** No AI provider or AI-backed workflow is implemented/configured in this repository.
+- **Production credentials and operations:** Set private database URLs, `SECRET_KEY`, provider credentials, monitoring, backups, and response procedures through the appropriate private systems. Never place secrets in `VITE_*` variables or source control.
 
 ## Demo and deployment checklists
 

@@ -1,4 +1,4 @@
-import { resolveApiBaseUrl } from './apiBaseUrl'
+import { joinApiUrl, resolveApiBaseUrl } from './apiBaseUrl'
 
 let csrfToken: string | null = null
 
@@ -6,7 +6,7 @@ let csrfToken: string | null = null
 // Flask environment and must never be exposed through Vite's VITE_* variables.
 const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
-const apiUrl = (path: string) => `${API_BASE_URL}${path}`
+const apiUrl = (path: string) => joinApiUrl(API_BASE_URL, path)
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {

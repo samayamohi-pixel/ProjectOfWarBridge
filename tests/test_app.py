@@ -725,6 +725,52 @@ class WarBridgeApiTests(unittest.TestCase):
         )
         self.assertEqual(result.status_code, 201)
 
+    def test_one_tap_sos_accepts_location_without_phone(self):
+        response = self.client.post(
+            "/api/sos",
+            headers=self.csrf,
+            json={"location": "Test Area"},
+        )
+        self.assertEqual(response.status_code, 201)
+        with app.app_context():
+            row = get_db().execute(
+                "SELECT contact,location_text FROM help_requests WHERE id=?",
+                (response.get_json()["id"],),
+            ).fetchone()
+        self.assertEqual(row["contact"], "")
+        self.assertEqual(row["location_text"], "Test Area")
+
+    def test_sos_accepts_valid_phone_number(self):
+        response = self.client.post(
+            "/api/sos",
+            headers=self.csrf,
+            json={"location": "Test Area", "phone": "555-0123"},
+        )
+        self.assertEqual(response.status_code, 201)
+        with app.app_context():
+            row = get_db().execute(
+                "SELECT contact FROM help_requests WHERE id=?",
+                (response.get_json()["id"],),
+            ).fetchone()
+        self.assertEqual(row["contact"], "555-0123")
+
+    def test_sos_rate_limit_rejects_attempts_after_limit(self):
+        for _ in range(3):
+            response = self.client.post(
+                "/api/sos",
+                headers=self.csrf,
+                json={"location": "Test Area"},
+            )
+            self.assertEqual(response.status_code, 201)
+
+        limited = self.client.post(
+            "/api/sos",
+            headers=self.csrf,
+            json={"location": "Test Area"},
+        )
+        self.assertEqual(limited.status_code, 429)
+        self.assertIn("Too many SOS submissions", limited.get_json()["error"])
+
     def test_one_tap_sos_accepts_unavailable_location_without_contact_details(self):
         response = self.client.post(
             "/api/sos",

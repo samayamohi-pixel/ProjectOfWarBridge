@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError } from './api'
 import { availableLanguages, useI18n } from './i18n'
+function matchesLocation(
+  item: { city?: string | null; area?: string | null },
+  query: string,
+) {
+  const search = query.trim().toLowerCase()
 
+  if (!search) return true
+
+  const location = `${item.city ?? ''} ${item.area ?? ''}`.toLowerCase()
+
+  return location.includes(search)
+}
 type IconName = 'home' | 'shield' | 'people' | 'bolt' | 'arrow' | 'bell' | 'chevron' | 'requests' | 'phone' | 'star' | 'report' | 'settings' | 'check' | 'clock' | 'bed' | 'medical' | 'alert' | 'megaphone' | 'user' | 'close' | 'search' | 'pin' | 'heart' | 'logout'
 const paths: Record<IconName, ReactNode> = {
   home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v11h5v-7h4v7h5V10"/></>,
@@ -79,7 +90,7 @@ type ApiAccommodation = {
   description: string | null
   updated_at: string
 }
-type ApiAlert = { id: number; title: string; message: string; type: string; expires_at: string | null; partner_name: string }
+type ApiAlert = { id: number; title: string; message: string; type: string; expires_at: string | null; partner_name: string; created_at: string }
 type ManagedAlert = { id: number; title: string; message: string; type: string; expires_at: string | null; archived: number }
 type OwnedListing = {
   id: number
@@ -164,8 +175,10 @@ export default function App() {
   const [apiShelters, setApiShelters] = useState<ApiShelter[]>([])
   const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>([])
   const [apiServices, setApiServices] = useState<ApiService[]>([])
+  const [publicResourceStatus, setPublicResourceStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [city, setCity] = useState('')
   const [womenOnly, setWomenOnly] = useState(false)
+  const [serviceCategoryFilter, setServiceCategoryFilter] = useState('')
   const [requested, setRequested] = useState<string[]>([])
   const [selectedRequest, setSelectedRequest] = useState<RequestItem | null>(null)
   const [selectedOrg, setSelectedOrg] = useState('')
@@ -178,9 +191,11 @@ export default function App() {
   const [authIdentity, setAuthIdentity] = useState('')
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
+  const [showAuthPassword, setShowAuthPassword] = useState(false)
   const [authGender, setAuthGender] = useState('')
   const [listingCity, setListingCity] = useState('')
   const [listingArea, setListingArea] = useState('')
+  const [listingPhone, setListingPhone] = useState('')
   const [listingAddress, setListingAddress] = useState('')
   const [listingCapacity, setListingCapacity] = useState('1')
   const [serviceName, setServiceName] = useState('')
@@ -238,6 +253,24 @@ export default function App() {
       setToast('')
       toastTimeoutRef.current = null
     }, 4500)
+  }
+  const loadPublicResources = () => {
+    setPublicResourceStatus('loading')
+    void Promise.all([
+      api.get<{ shelters: ApiShelter[] }>('/api/public/shelters'),
+      api.get<{ accommodations: ApiAccommodation[] }>('/api/public/accommodations'),
+      api.get<{ alerts: ApiAlert[] }>('/api/public/alerts'),
+      api.get<{ services: ApiService[] }>('/api/public/services'),
+    ]).then(([shelterResponse, accommodationResponse, alertResponse, serviceResponse]) => {
+      setApiShelters(shelterResponse.shelters)
+      setApiAccommodations(accommodationResponse.accommodations)
+      setAlerts(alertResponse.alerts)
+      setApiServices(serviceResponse.services)
+      setPublicResourceStatus('ready')
+    }).catch(error => {
+      setPublicResourceStatus('error')
+      notify(error instanceof Error ? error.message : 'Could not load public listings.')
+    })
   }
   const loadAdminAnalytics = () => {
     setAdminAnalytics({ status: 'loading' })
@@ -381,19 +414,7 @@ export default function App() {
     if (authUser) loadRoleData(authUser)
   }, [language, authUser])
   useEffect(() => {
-    void Promise.all([
-      api.get<{ shelters: ApiShelter[] }>('/api/public/shelters'),
-      api.get<{ accommodations: ApiAccommodation[] }>('/api/public/accommodations'),
-      api.get<{ alerts: ApiAlert[] }>('/api/public/alerts'),
-      api.get<{ services: ApiService[] }>('/api/public/services'),
-    ]).then(([shelterResponse, accommodationResponse, alertResponse, serviceResponse]) => {
-      setApiShelters(shelterResponse.shelters)
-      setApiAccommodations(accommodationResponse.accommodations)
-      setAlerts(alertResponse.alerts)
-      setApiServices(serviceResponse.services)
-    }).catch(() => {
-      notify('Could not load public listings. Check that the backend is running.')
-    })
+    loadPublicResources()
   }, [])
   const open = (value: Modal) => setModal(value)
   const submitSos = async () => {
@@ -449,6 +470,7 @@ export default function App() {
     setAuthIdentity('')
     setAuthEmail('')
     setAuthPassword('')
+    setShowAuthPassword(false)
     setAuthGender('')
     setModal('signin')
   }
@@ -542,6 +564,7 @@ export default function App() {
       api.setCsrfToken(csrfToken)
       setAuthUser(user)
       setAuthPassword('')
+      setShowAuthPassword(false)
       setModal(null)
       setView(user.role === 'ADMIN' ? 'admin' : user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : 'displaced')
       loadRoleData(user)
@@ -567,6 +590,7 @@ export default function App() {
       api.setCsrfToken(csrfToken)
       setAuthUser(user)
       setAuthPassword('')
+      setShowAuthPassword(false)
       setModal(null)
       setView(user.role === 'HOST' ? 'host' : user.role === 'DISPLACED' ? 'displaced' : 'ngo')
       loadRoleData(user)
@@ -579,10 +603,11 @@ export default function App() {
     const host = authUser?.role === 'HOST'
     void api.post(host ? '/api/accommodations' : '/api/shelters', host
     ? { city: listingCity, area: listingArea, address: listingAddress, rooms: Number(listingCapacity) }
-    : { name: `${listingCity} Community Shelter`, city: listingCity, area: listingArea, address: listingAddress, beds_available: Number(listingCapacity) })
+    : { name: `${listingCity} Community Shelter`, city: listingCity, area: listingArea, phone: listingPhone.trim(), address: listingAddress, beds_available: Number(listingCapacity) })
     .then(() => {
       setListingCity('')
       setListingArea('')
+      setListingPhone('')
       setListingAddress('')
       setListingCapacity('1')
       notify('Listing submitted for administrator review.')
@@ -717,7 +742,7 @@ export default function App() {
   }
   function Sidebar({ role, items, active = 'Dashboard' }: { role: 'user' | 'ngo' | 'host' | 'admin'; items: [IconName, string][]; active?: string }) {
     const partner = role === 'ngo' || role === 'host'
-    return <aside className="sidebar"><Logo label={t('WarBridge')}/><nav aria-label={t(`${role} navigation`)}>{items.map(([icon, label]) => <button key={label} className={`side-link ${label === active ? 'active' : ''}`} onClick={() => navAction(label)}><Icon name={icon} /><span>{t(label)}</span></button>)}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Host' : 'NGO')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('System Status') : t('Verified User')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('All systems operational') : t('Stay Safe Together')}</small></div></div></aside>
+    return <aside className="sidebar"><Logo label={t('WarBridge')}/><nav aria-label={t(`${role} navigation`)}>{items.map(([icon, label]) => <button key={label} className={`side-link ${label === active ? 'active' : ''}`} onClick={() => navAction(label)}><Icon name={icon} /><span>{t(label)}</span></button>)}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Host' : 'NGO')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('System Status') : t('Civilian account')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('All systems operational') : t('Stay Safe Together')}</small></div></div></aside>
   }
   function Profile({ name, initial }: { name: string; initial: string }) {
     return <button className="profile" onClick={() => open('settings')}><span className="avatar">{initial}</span><span>{name}</span><Icon name="chevron" size={12}/></button>
@@ -809,6 +834,26 @@ export default function App() {
       </div>
     </>
   }
+
+  const renderPublicResourceState = () => {
+    if (publicResourceStatus === 'loading') {
+      return <p className="empty-state" role="status">{t("Loading verified resources…")}</p>
+    }
+    if (publicResourceStatus === 'error') {
+      return <div className="resource-load-error" role="alert"><p>{t("Could not load current resources. Check your connection and try again.")}</p><button className="outline-button" onClick={loadPublicResources}>{t("Try again")}</button></div>
+    }
+    return null
+  }
+  const matchingShelters = apiShelters.filter(shelter =>
+     matchesLocation(shelter, city) && (!womenOnly || shelter.women_safe),
+  )
+  const matchingAccommodations = apiAccommodations.filter(item =>
+    matchesLocation(item, city) && (!womenOnly || item.women_only)
+  )
+  const matchingServices = apiServices.filter(service =>
+    service.city.toLowerCase().includes(city.trim().toLowerCase())
+    && (!serviceCategoryFilter || service.category === serviceCategoryFilter),
+  )
 
   return <div className="app-shell">
     <header className="view-header">{view !== 'home' && <nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav>}<label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
@@ -946,8 +991,8 @@ export default function App() {
       <Sidebar role="user" items={[['home', 'Dashboard'], ['requests', 'My Requests'], ['phone', 'Safety Helplines'], ['star', 'Ratings'], ['report', 'Reports'], ['settings', 'Settings']]}/>
       <div className="dashboard-main user-main">
         <div className="topbar"><span className="workspace-label">{t("YOUR SAFE SPACE")}</span><div className="topbar-right"><button className="notification" aria-label={t("View notifications")} onClick={() => open('alerts')}><Icon name="bell"/><span>{alerts.length}</span></button><Profile name={authUser?.name || 'User'} initial={(authUser?.name || 'U').slice(0, 1).toUpperCase()}/></div></div>
-        <div className="welcome"><div><h2>{t("Welcome back!")}</h2><p>{t("You’re not alone. Help is here.")}</p></div><span className="verified-badge"><Icon name="shield" size={16}/> {' '}{t("Verified User")}</span></div>
-        <div className="stats-grid"><div className="stat"><span className="stat-icon"><Icon name="home" size={31}/></span><div><strong>{requests.filter(item => item.status === 'Pending' || item.status === 'Accepted').length}</strong><small>{t("Active Requests")}</small></div></div><div className="stat"><span className="stat-icon gold"><Icon name="star" size={30}/></span><div><strong>{t("—")}</strong><small>{t("Rating available after completion")}</small></div></div><div className="stat"><span className="stat-icon"><Icon name="people" size={31}/></span><div><strong>{t("—")}</strong><small>{t("Reports filed")}</small></div></div></div>
+        <div className="welcome"><div><h2>{t("Welcome back!")}</h2><p>{t("You’re not alone. Help is here.")}</p></div><span className="verified-badge"><Icon name="user" size={16}/> {' '}{t("Civilian account")}</span></div>
+        <div className="stats-grid"><div className="stat"><span className="stat-icon"><Icon name="home" size={31}/></span><div><strong>{requests.filter(item => item.status === 'Pending' || item.status === 'Accepted').length}</strong><small>{t("Active Requests")}</small></div></div><div className="stat"><span className="stat-icon gold"><Icon name="star" size={30}/></span><div><strong>{formatNumber(ratings.length)}</strong><small>{t("Ratings submitted")}</small></div></div><div className="stat"><span className="stat-icon"><Icon name="check" size={31}/></span><div><strong>{formatNumber(requests.filter(item => item.status === 'Completed').length)}</strong><small>{t("Completed Requests")}</small></div></div></div>
         <div className="user-middle"><div className="surface help-progress"><div className="section-heading"><h3>{t("Your Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={13}/></button></div><div className="request-list">{requests.length ? requests.map(item => <article className="request-row" key={`mine-${item.id}`}><span className="request-icon"><Icon name={item.icon} size={24}/></span><div className="request-info"><strong>{item.title}</strong><small>{item.city} {' '}{t("·")}{' '}{item.status ? t(item.status || 'Unknown') : t("Unknown")}</small></div></article>) : <div className="empty-state"><p>{t("Your request activity will appear here.")}</p></div>}</div></div><div className="surface helplines-card"><h3>{t("Safety Helplines")}</h3><Helplines/><button className="text-link helplines-more" onClick={() => open('helplines')}>{t("View More")}{' '}<Icon name="arrow" size={11}/></button></div></div>
         <div className="impact-banner"><div className="banner-art"><Icon name="heart" size={64}/></div><div><h3>{t("Together, we can rebuild.")}</h3><p>{t("Support. Shelter. Hope.")}</p></div><button className="primary" onClick={() => open('donate')}>{t("Get involved")}{' '}<Icon name="arrow" size={13}/></button></div>
       </div>
@@ -957,9 +1002,9 @@ export default function App() {
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
       <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? [['home', 'Dashboard'], ['requests', 'Help Requests'], ['home', 'Accommodations'], ['settings', 'Settings']] : [['home', 'Dashboard'], ['home', 'Help Requests'], ['alert', 'SOS Queue'], ['bed', 'Shelters'], ['medical', 'Services'], ['megaphone', 'Alerts'], ['report', 'Reports'], ['settings', 'Settings']]}/>
       <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{authUser?.role === 'HOST' ? t("Host Dashboard") : t("NGO Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p></div></div>
-        <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{authUser?.role === 'HOST' ? apiAccommodations.length : apiShelters.length}</strong><small>{authUser?.role === 'HOST' ? t("Public stays") : t("Public shelters")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{requests.filter(request => request.accepted && !request.sos).length}</strong><small>{t("Accepted requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name="alert" size={31}/></span><div><strong>{requests.filter(request => request.sos && !request.accepted).length}</strong><small>{t("Unclaimed SOS")}</small></div></div></div>
+        <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{formatNumber(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{formatNumber(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{formatNumber(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
         <div className="ngo-middle"><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-list">{requests.length ? requests.map(request => <div className="request-row" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}><span className={`request-icon ${request.urgent ? 'urgent' : ''}`}>{request.urgent ? t("SOS") : <Icon name={request.icon} size={28}/>}</span><div className="request-info"><strong>{request.title}{request.urgent && <i/>}</strong><small>{request.city} {' '}{t("·")}{' '}{request.status ? t(request.status) : request.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View")}</button>{request.sos ? <button className={`accept-button ${request.accepted ? 'accepted' : ''}`} disabled={request.accepted} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button> : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></> : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : <span className="verified-tag">{t(request.status || 'Unknown')}</span>}</div>) : <p className="empty-state">{t("No incoming requests.")}</p>}</div></div>
-          {authUser?.role === 'HOST' || authUser?.role === 'NGO' ? <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label><label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit for review")}</button>{!authUser.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form> : null}
+          {authUser?.role === 'HOST' || authUser?.role === 'NGO' ? <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label>{authUser.role === 'NGO' && <label>{t("Phone")}<input required type="tel" autoComplete="tel" maxLength={40} value={listingPhone} onChange={event => setListingPhone(event.target.value)}/></label>}<label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit for review")}</button>{!authUser.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form> : null}
           {authUser?.role === 'NGO' && <>
             <form className="surface post-alert" onSubmit={createService}>
               <h3>{t("List a food or healthcare service")}</h3>
@@ -1023,13 +1068,13 @@ export default function App() {
 
     {toast && <div className="toast" role="status"><span className="status-check"><Icon name="check" size={13}/></span>{toast}<button aria-label={t("Dismiss notification")} onClick={() => setToast('')}><Icon name="close" size={16}/></button></div>}
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={modalRef} tabIndex={-1} onClick={event => event.stopPropagation()}><button className="modal-close" aria-label={t("Close dialog")} onClick={() => setModal(null)}><Icon name="close" size={21}/></button><div className="modal-brand"><Logo label={t('WarBridge')}/><span>{t("WARBRIDGE")}</span></div>
-      {modal === 'shelters' && <><h2 id="modal-title">{t("Find a safe place.")}</h2><p className="modal-intro">{t("Verified spaces. Real people ready to help.")}</p><div className="filters"><label><Icon name="search" size={16}/><input placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><div className="listing-list">{apiShelters.filter(s => s.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || s.women_safe)).map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified NGO")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
+      {modal === 'shelters' && <><h2 id="modal-title">{t("Find a safe place.")}</h2><p className="modal-intro">{t("Verified spaces. Real people ready to help.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingShelters.map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified NGO")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
         void api.post('/api/requests', { shelter_id: s.id })
           .then(() => { setRequested(items => [...items, s.name]); notify('Help request submitted for review.') })
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a Displaced user before requesting help.'))
-      }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{apiShelters.filter(s => s.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || s.women_safe)).length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
-      {modal === 'accommodations' && <><h2 id="modal-title">{t("Host stays")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a host accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label></div><div className="listing-list">{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified host")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a displaced person before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{apiAccommodations.filter(item => item.city.toLowerCase().includes(city.toLowerCase()) && (!womenOnly || item.women_only)).length === 0 && <p className="empty-state">{t("No verified host stays are currently available.")}</p>}</div></>}
-      {modal === 'alerts' && <><h2 id="modal-title">{t("Community alerts")}</h2><p className="modal-intro">{t("Current updates published by verified partners.")}</p><div className="listing-list">{alerts.length ? alerts.map(alert => <article className="listing alert-listing" key={alert.id}><span className="alert-circle"><Icon name="megaphone"/></span><div><span className="verified-tag">{alert.type} {' '}{t("·")}{' '}{alert.partner_name}</span><h3>{alert.title}</h3><p>{alert.message}</p><small>{alert.expires_at ? t('Expires {date}', { date: formatDate(alert.expires_at, true) }) : t("No expiry set")}</small></div></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
+      }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{publicResourceStatus === 'ready' && matchingShelters.length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
+      {modal === 'accommodations' && <><h2 id="modal-title">{t("Host stays")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a host accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}>{t("Women-only")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingAccommodations.map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified host")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a displaced person before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{publicResourceStatus === 'ready' && matchingAccommodations.length === 0 && <p className="empty-state">{city.trim() ? t("No accommodations found for this location.") : t("No verified host stays are currently available.")} </p>}</div></>}
+      {modal === 'alerts' && <><h2 id="modal-title">{t("Community alerts")}</h2><p className="modal-intro">{t("Current updates published by verified partners.")}</p><div className="listing-list">{publicResourceStatus === 'loading' ? <p className="empty-state" role="status">{t("Loading current alerts…")}</p> : publicResourceStatus === 'error' ? <div className="resource-load-error" role="alert"><p>{t("Could not load current alerts. Check your connection and try again.")}</p><button className="outline-button" onClick={loadPublicResources}>{t("Try again")}</button></div> : alerts.length ? alerts.map(alert => <article className="listing alert-listing" key={alert.id}><span className="alert-circle"><Icon name="megaphone"/></span><div><span className="verified-tag">{alert.type} {' '}{t("·")}{' '}{alert.partner_name}</span><h3>{alert.title}</h3><p>{alert.message}</p><small>{t("Posted {date}", { date: formatDate(alert.created_at, true) })}{' '}{'·'}{' '}{alert.expires_at ? t('Expires {date}', { date: formatDate(alert.expires_at, true) }) : t("No expiry set")}</small></div></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
         {authUser?.role === 'NGO' && <><h3>{t("Your alerts")}</h3>{managedAlerts.length ? managedAlerts.map(alert => <form className="listing" key={alert.id} onSubmit={event => updateAlert(event, alert)}>
           <span className={alert.archived ? 'pending-tag' : 'verified-tag'}>{alert.archived ? t("Archived") : t(alert.type)}</span>
           <label>{t("Title")}<input name="title" required maxLength={200} defaultValue={alert.title} disabled={Boolean(alert.archived)}/></label>
@@ -1039,7 +1084,7 @@ export default function App() {
           <div className="button-row"><button className="accept-button" type="submit" disabled={Boolean(alert.archived) || !authUser.verified}>{t("Save alert")}</button><button className="reject-button" type="button" onClick={() => archiveAlert(alert)} disabled={Boolean(alert.archived) || !authUser.verified}>{t("Archive")}</button></div>
         </form>) : <p className="empty-state">{t("You have not posted any alerts.")}</p>}</>}
       </>}
-      {modal === 'services' && <><h2 id="modal-title">{t("Everyday essentials.")}</h2><p className="modal-intro">{t("Services listed by verified community partners.")}</p>{apiServices.length ? apiServices.map(service => <article className="listing service-listing" key={service.id}><Icon name="people" size={30}/><div><span className="verified-tag">{service.category} {' '}{t("· Verified service")}</span><h3>{service.name}</h3><p>{service.city}</p><small>{service.opening_hours || t("Hours not provided")}</small></div></article>) : <p className="empty-state">{t("No verified services are currently listed.")}</p>}</>}
+      {modal === 'services' && <><h2 id="modal-title">{t("Everyday essentials.")}</h2><p className="modal-intro">{t("Services listed by verified community partners.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><label className="category-filter"><span>{t("Category")}</span><select aria-label={t("Filter services by category")} value={serviceCategoryFilter} onChange={event => setServiceCategoryFilter(event.target.value)}><option value="">{t("All services")}</option>{['Food', 'Healthcare', 'Medical', 'Legal', 'Transport', 'Other'].map(category => <option key={category} value={category}>{t(category)}</option>)}</select></label></div><p className="resource-limitation">{t("Search uses city text only. Service listings do not include coordinates for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingServices.length ? matchingServices.map(service => <article className="listing service-listing" key={service.id}><Icon name="people" size={30}/><div><span className="verified-tag">{service.category} {' '}{t("· Verified service")}</span><h3>{service.name}</h3><p>{service.city}</p><small>{service.opening_hours || t("Hours not provided")}</small></div></article>) : publicResourceStatus === 'ready' ? <p className="empty-state">{t("No verified services match these filters.")}</p> : null}</div></>}
       {modal === 'helplines' && <><h2 id="modal-title">{t("You don’t have to face it alone.")}</h2><p className="modal-intro">{t("India emergency helplines. Tap a number to call directly.")}</p><Helplines full/><p className="privacy-note"><Icon name="shield" size={17}/> {' '}{t("In an emergency, call a helpline first. WarBridge is a coordination tool, not an emergency service.")}</p></>}
       {modal === 'requests' && <><h2 id="modal-title">{t("Help requests")}</h2><p className="modal-intro">{t("Requests are shown only to the account that owns them or is authorized to handle them.")}</p>{(authUser?.role === 'NGO' ? requests.filter(item => !item.sos) : requests).length ? (authUser?.role === 'NGO' ? requests.filter(item => !item.sos) : requests).map(r => <article className="listing request-modal-row" key={r.id}><div><span className={r.status === 'Accepted' || r.status === 'Completed' ? 'verified-tag' : 'pending-tag'}>{t(r.status || "Unknown")}</span><h3>{r.title}</h3><p>{r.city} {' '}{t("·")}{' '}{r.time}</p></div><div className="button-row"><button className="outline-button" onClick={() => { setSelectedRequest(r); open('request-detail') }}>{t("View details")}</button>{authUser?.role === 'DISPLACED' && !r.sos && ['Pending', 'Accepted'].includes(r.status || '') && <button className="reject-button" onClick={() => updateRequest(r.id, 'cancel')}>{t("Cancel request")}</button>}</div></article>) : <p className="empty-state">{t("No help requests are available for this account.")}</p>}</>}
       {modal === 'request-detail' && selectedRequest && <><h2 id="modal-title">{selectedRequest.title}</h2><p className="modal-intro">{selectedRequest.city} {' '}{t("·")}{' '}{selectedRequest.time}</p>{selectedRequest.sos ? <><article className="listing"><span className="pending-tag">{t("SOS ·")}{' '}{t(selectedRequest.status || 'Unknown')}</span><h3>{selectedRequest.requester_name || (selectedRequest.accepted ? t("Caller details") : t("Caller details are private"))}</h3>{selectedRequest.accepted ? <><p>{t("Contact:")}{' '}{selectedRequest.contact ? formatPhone(selectedRequest.contact) : t("Not provided")}</p><p>{t("Location:")}{' '}{selectedRequest.location_text || t("Not provided")}</p></> : <p>{t("Contact and precise location remain hidden until a verified NGO claims this SOS or it is escalated to an administrator.")}</p>}<small>{t("WarBridge does not contact emergency services. Call 112 when appropriate.")}</small></article>{authUser?.role === 'ADMIN' && selectedRequest.status === 'Escalated' ? <button className="accept-button" onClick={() => updateSos(selectedRequest.id, 'resolve')}>{t("Resolve escalation")}</button> : selectedRequest.accepted && authUser?.role === 'NGO' ? <div className="button-row">{selectedRequest.status === 'Accepted' && <button className="outline-button" onClick={() => updateSos(selectedRequest.id, 'escalate')}>{t("Escalate to admin")}</button>}<button className="accept-button" onClick={() => updateSos(selectedRequest.id, 'resolve')}>{t("Resolve SOS")}</button></div> : authUser?.role === 'NGO' && <button className="accept-button" onClick={() => { claimSos(selectedRequest.id); setModal(null) }}>{t("Claim SOS")}</button>}</> : <><article className="listing"><span className={selectedRequest.status === 'Accepted' || selectedRequest.status === 'Completed' ? 'verified-tag' : 'pending-tag'}>{t("Request ·")}{' '}{t(selectedRequest.status || "Unknown")}</span><h3>{selectedRequest.status === 'Accepted' ? t("A partner accepted this request") : selectedRequest.status === 'Completed' ? t("This request is complete") : selectedRequest.status === 'Rejected' ? t("This request was rejected") : selectedRequest.status === 'Cancelled' ? t("This request was cancelled") : t("A person is looking for support")}</h3><p>{selectedRequest.status === 'Pending' ? t("Review the request and confirm capacity before accepting. Contact details remain private until permitted.") : t("The request status is shown above. No further action is available in this state.")}</p><small>{t("All access decisions must be made by a verified human.")}</small></article>{(authUser?.role === 'NGO' || authUser?.role === 'HOST') && selectedRequest.status === 'Pending' ? <div className="button-row"><button className="reject-button" onClick={() => updateRequest(selectedRequest.id, 'reject')}>{t("Reject request")}</button><button className="primary" onClick={() => { accept(selectedRequest.id); setModal(null) }}>{t("Accept request")}{' '}<Icon name="check" size={16}/></button></div> : (authUser?.role === 'NGO' || authUser?.role === 'HOST') && selectedRequest.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(selectedRequest.id, 'complete')}>{t("Mark completed")}</button> : authUser?.role === 'DISPLACED' && ['Pending', 'Accepted'].includes(selectedRequest.status || '') ? <button className="reject-button" onClick={() => updateRequest(selectedRequest.id, 'cancel')}>{t("Cancel request")}</button> : null}</>}</>}
@@ -1072,7 +1117,8 @@ export default function App() {
           <label>{authRole === 'NGO' ? t("NGO name or email") : authRole === 'HOST' ? t("Host name or email") : authRole === 'ADMIN' ? t("Administrator username or email") : t("Name or email")}<input required autoComplete="username" value={authIdentity} onChange={event => setAuthIdentity(event.target.value)} placeholder={authRole === 'ADMIN' ? 'Enter your admin username' : 'Enter your registered name'}/></label>
           {authMode === 'register' && <label>{t("Contact email")}<input required type="email" autoComplete="email" value={authEmail} onChange={event => setAuthEmail(event.target.value)} placeholder={t("name@example.org")}/></label>}
           {authMode === 'register' && authRole === 'DISPLACED' && <label>{t("Gender")}{' '}<span>{t("(optional; used only for eligibility filters)")}</span><select value={authGender} onChange={event => setAuthGender(event.target.value)}><option value="">{t("Prefer not to say")}</option><option value="female">{t("Female")}</option><option value="male">{t("Male")}</option><option value="other">{t("Another identity")}</option></select></label>}
-          <label>{t("Password")}<input required minLength={authMode === 'register' ? 8 : undefined} type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={authPassword} onChange={event => setAuthPassword(event.target.value)} placeholder={authMode === 'register' ? 'At least 8 characters' : 'Enter your password'}/></label>
+          <div className="password-field"><label htmlFor="auth-password">{t("Password")}</label><div className="password-control"><input id="auth-password" required minLength={authMode === 'register' ? 12 : undefined} maxLength={128} type={showAuthPassword ? 'text' : 'password'} autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={authPassword} onChange={event => setAuthPassword(event.target.value)} placeholder={authMode === 'register' ? t('12 to 128 characters') : t('Enter your password')}/><button type="button" className="password-toggle" aria-label={t(showAuthPassword ? 'Hide password' : 'Show password')} aria-pressed={showAuthPassword} onClick={() => setShowAuthPassword(value => !value)}>{t(showAuthPassword ? 'Hide' : 'Show')}</button></div>{authMode === 'register' && <small className="field-hint">{t("Use 12 to 128 characters, matching the account security requirements.")}</small>}</div>
+          {authMode === 'register' && authRole !== 'DISPLACED' && <p className="privacy-note">{t("The current backend accepts the organization or host name, email and password only. Document uploads and a separate service-provider role are not supported.")}</p>}
           {authError && <p className="form-error" role="alert">{authError}</p>}
           <button className="primary purple-button" type="submit" disabled={authBusy}>{authBusy ? t("Please wait…") : authMode === 'signin' ? t("Sign in") : t("Create account")} <Icon name="arrow" size={16}/></button>
         </form>
@@ -1100,7 +1146,7 @@ export default function App() {
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in before submitting a report.'))
       }}><label>{t("Listing type")}<select name="listing_type"><option value="shelter">{t("Shelter")}</option><option value="accommodation">{t("Accommodation")}</option><option value="service">{t("Service")}</option></select></label><label>{t("Listing ID")}<input required name="listing_id" type="number" min="1" step="1" placeholder={t("ID shown on the listing")}/></label><label>{t("What happened?")}<textarea required name="reason" minLength={5} placeholder={t("Describe your concern (at least 5 characters)")}/></label><button className="primary" type="submit">{t("Submit report")}{' '}<Icon name="arrow" size={16}/></button></form></>}
       {modal === 'audit' && <><h2 id="modal-title">{t("Trust & safety activity")}</h2><p className="modal-intro">{t("Administrative actions are recorded in the audit history.")}</p>{auditEntries.length ? auditEntries.map((entry, index) => <article className="listing" key={`${entry.action}-${entry.target_id}-${index}`}><strong>{entry.action}</strong><p>{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p><small>{formatDate(entry.created_at, true)}</small></article>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</>}
-      {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through verified human support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t("English")}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${authUser.role}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
+      {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through human-led support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t(language === 'en' ? 'English' : language === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${authUser.role}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
         void api.post('/api/auth/logout').then(() => api.resetCsrf()).then(() => {
           setAuthUser(null)
           setView('home')
