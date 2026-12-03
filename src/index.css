@@ -146,6 +146,10 @@ h3 { font-size: 12px; font-weight: 650; letter-spacing: -.25px; }
 .incoming .section-heading { padding: 9px 8px; background: #ffffff03; }
 .incoming h3 { font-size: 12px; }
 .request-list { padding: 0 7px 5px; }
+.data-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px; }
+.data-filters label { display: flex; flex-direction: column; min-width: 0; gap: 5px; color: #b9c5e0; font-size: 9px; }
+.data-filters input, .data-filters select { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #6b789d44; border-radius: 7px; background: #101a31; color: #f3f6ff; font-size: 11px; }
+.data-filters select option { background: #101a31; color: #f3f6ff; }
 .request-row { display: flex; align-items: center; gap: 8px; padding: 9px 5px; border-bottom: 1px solid #8c507626; }
 .request-row:last-child { border-bottom: 0; }
 .request-icon { width: 34px; height: 31px; background: #172339; color: #71cfff; border-radius: 8px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
@@ -478,6 +482,7 @@ h3 { font-size: 12px; font-weight: 650; letter-spacing: -.25px; }
   .ngo-stats .stat { gap: 4px; }
   .ngo-stats .stat small { font-size: 6px; white-space: normal; }
   .ngo-middle { grid-template-columns: 1fr; }
+  .data-filters { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .post-alert { display: none; }
   .request-row { gap: 6px; padding-block: 11px; }
   .request-info strong { font-size: 8px; }

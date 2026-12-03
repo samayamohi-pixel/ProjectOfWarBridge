@@ -55,7 +55,7 @@ const views: { id: View; label: string }[] = [
   { id: 'host', label: 'Host Hub' },
   { id: 'admin', label: 'Trust & Safety' },
 ]
-type RequestItem = { id: number; title: string; city: string; time: string; icon: IconName; accepted: boolean; urgent?: boolean; sos?: boolean; status?: string; contact?: string | null; requester_name?: string | null; location_text?: string | null; listing_type?: 'shelter' | 'accommodation'; listing_id?: number }
+type RequestItem = { id: number; title: string; city: string; time: string; icon: IconName; accepted: boolean; urgent?: boolean; sos?: boolean; status?: string; category?: 'shelter' | 'accommodation' | 'sos'; contact?: string | null; requester_name?: string | null; location_text?: string | null; listing_type?: 'shelter' | 'accommodation'; listing_id?: number }
 type AuthUser = { id: number; name: string; email: string; role: 'DISPLACED' | 'HOST' | 'NGO' | 'ADMIN'; verified: boolean; verification_status?: string; verification_expires_at?: string | null }
 type AuthRole = AuthUser['role']
 type VerificationItem = { id: number; name: string; role: string; time: string; created_at?: string; verification_status?: string; verification_review_notes?: string | null; verification_submitted_at?: string | null; verification_reviewed_at?: string | null; verification_expires_at?: string | null }
@@ -146,6 +146,9 @@ type AdminAnalyticsState =
   | { status: 'ready'; data: AdminAnalytics }
   | { status: 'error'; message: string }
   | { status: 'unauthorized' }
+type PublicResourceKey = 'shelters' | 'accommodations' | 'services' | 'alerts'
+type LoadState = { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string }
+type PublicResourceLoadState = Record<PublicResourceKey, LoadState>
 const localDateTimeInput = (value: string | null) => {
   if (!value) return ''
   const date = new Date(value)
@@ -161,6 +164,10 @@ export default function App() {
   const [sosLocationAvailable, setSosLocationAvailable] = useState(false)
   const [sosError, setSosError] = useState('')
   const [requests, setRequests] = useState<RequestItem[]>([])
+  const [roleDataState, setRoleDataState] = useState<LoadState>({ status: 'loading' })
+  const [requestSearch, setRequestSearch] = useState('')
+  const [requestStatusFilter, setRequestStatusFilter] = useState('all')
+  const [requestCategoryFilter, setRequestCategoryFilter] = useState('all')
   const [verifications, setVerifications] = useState<VerificationItem[]>([])
   const [failedNotifications, setFailedNotifications] = useState<FailedNotification[]>([])
   const [adminTab, setAdminTab] = useState('Pending Verifications')
@@ -175,7 +182,12 @@ export default function App() {
   const [apiShelters, setApiShelters] = useState<ApiShelter[]>([])
   const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>([])
   const [apiServices, setApiServices] = useState<ApiService[]>([])
-  const [publicResourceStatus, setPublicResourceStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [publicResourceStates, setPublicResourceStates] = useState<PublicResourceLoadState>({
+    shelters: { status: 'loading' },
+    accommodations: { status: 'loading' },
+    services: { status: 'loading' },
+    alerts: { status: 'loading' },
+  })
   const [city, setCity] = useState('')
   const [womenOnly, setWomenOnly] = useState(false)
   const [serviceCategoryFilter, setServiceCategoryFilter] = useState('')
@@ -208,10 +220,13 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([])
   const [adminSos, setAdminSos] = useState<RequestItem[]>([])
-  const [adminReports, setAdminReports] = useState<{ id: number; listing_type: string; listing_id: number; reason: string }[]>([])
-  const [pendingListings, setPendingListings] = useState<{ id: number; listing_type: string; label: string; owner_name: string }[]>([])
-  const [blockedListings, setBlockedListings] = useState<{ id: number; listing_type: string; label: string; owner_name: string }[]>([])
+  const [adminReports, setAdminReports] = useState<{ id: number; listing_type: string; listing_id: number; reason: string; created_at: string }[]>([])
+  const [pendingListings, setPendingListings] = useState<{ id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[]>([])
+  const [blockedListings, setBlockedListings] = useState<{ id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[]>([])
   const [adminAnalytics, setAdminAnalytics] = useState<AdminAnalyticsState>({ status: 'loading' })
+  const [adminSearch, setAdminSearch] = useState('')
+  const [adminStatusFilter, setAdminStatusFilter] = useState('all')
+  const partnerWorkspaceRef = useRef<HTMLDivElement>(null)
   const modalRef = useRef<HTMLElement>(null)
   const toastTimeoutRef = useRef<number | null>(null)
   const sosSubmittingRef = useRef(false)
@@ -254,23 +269,51 @@ export default function App() {
       toastTimeoutRef.current = null
     }, 4500)
   }
+  const loadPublicResource = (resource: PublicResourceKey) => {
+    setPublicResourceStates(current => ({ ...current, [resource]: { status: 'loading' } }))
+    const fail = (error: unknown) => {
+      const fallbacks: Record<PublicResourceKey, string> = {
+        shelters: 'Could not load current shelters.',
+        accommodations: 'Could not load current accommodations.',
+        services: 'Could not load current services.',
+        alerts: 'Could not load current alerts.',
+      }
+      setPublicResourceStates(current => ({
+        ...current,
+        [resource]: {
+          status: 'error',
+          message: error instanceof Error ? error.message : t(fallbacks[resource]),
+        },
+      }))
+    }
+    const ready = () => setPublicResourceStates(current => ({ ...current, [resource]: { status: 'ready' } }))
+
+    if (resource === 'shelters') {
+      void api.get<{ shelters: ApiShelter[] }>('/api/public/shelters')
+        .then(result => { setApiShelters(result.shelters); ready() })
+        .catch(fail)
+    } else if (resource === 'accommodations') {
+      void api.get<{ accommodations: ApiAccommodation[] }>('/api/public/accommodations')
+        .then(result => { setApiAccommodations(result.accommodations); ready() })
+        .catch(fail)
+    } else if (resource === 'services') {
+      void api.get<{ services: ApiService[] }>('/api/public/services')
+        .then(result => { setApiServices(result.services); ready() })
+        .catch(fail)
+    } else {
+      void api.get<{ alerts: ApiAlert[] }>('/api/public/alerts')
+        .then(result => { setAlerts(result.alerts); ready() })
+        .catch(fail)
+    }
+  }
   const loadPublicResources = () => {
-    setPublicResourceStatus('loading')
-    void Promise.all([
-      api.get<{ shelters: ApiShelter[] }>('/api/public/shelters'),
-      api.get<{ accommodations: ApiAccommodation[] }>('/api/public/accommodations'),
-      api.get<{ alerts: ApiAlert[] }>('/api/public/alerts'),
-      api.get<{ services: ApiService[] }>('/api/public/services'),
-    ]).then(([shelterResponse, accommodationResponse, alertResponse, serviceResponse]) => {
-      setApiShelters(shelterResponse.shelters)
-      setApiAccommodations(accommodationResponse.accommodations)
-      setAlerts(alertResponse.alerts)
-      setApiServices(serviceResponse.services)
-      setPublicResourceStatus('ready')
-    }).catch(error => {
-      setPublicResourceStatus('error')
-      notify(error instanceof Error ? error.message : 'Could not load public listings.')
-    })
+    if (modal) {
+      const activeResource: PublicResourceKey = modal === 'accommodations' ? 'accommodations' : modal === 'services' ? 'services' : modal === 'alerts' ? 'alerts' : 'shelters'
+      loadPublicResource(activeResource)
+      return
+    }
+    const resources: PublicResourceKey[] = ['shelters', 'accommodations', 'services', 'alerts']
+    resources.forEach(loadPublicResource)
   }
   const loadAdminAnalytics = () => {
     setAdminAnalytics({ status: 'loading' })
@@ -288,15 +331,16 @@ export default function App() {
       })
   }
   const loadRoleData = (user: AuthUser) => {
+    setRoleDataState({ status: 'loading' })
     if (user.role === 'ADMIN') {
       loadAdminAnalytics()
       void Promise.all([
         api.get<{ users: VerificationItem[] }>('/api/admin/verifications'),
         api.get<{ audit: AuditEntry[] }>('/api/admin/audit'),
         api.get<{ requests: { id: number; status: string; created_at: string; contact?: string | null; location_text?: string | null; requester_name?: string | null }[] }>('/api/admin/sos'),
-        api.get<{ reports: { id: number; listing_type: string; listing_id: number; reason: string }[] }>('/api/admin/reports'),
-        api.get<{ listings: { id: number; listing_type: string; label: string; owner_name: string }[] }>('/api/admin/listings/pending'),
-        api.get<{ listings: { id: number; listing_type: string; label: string; owner_name: string }[] }>('/api/admin/listings/blocked'),
+        api.get<{ reports: { id: number; listing_type: string; listing_id: number; reason: string; created_at: string }[] }>('/api/admin/reports'),
+        api.get<{ listings: { id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[] }>('/api/admin/listings/pending'),
+        api.get<{ listings: { id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[] }>('/api/admin/listings/blocked'),
         api.get<{ notifications: FailedNotification[] }>('/api/admin/notifications/failed'),
       ]).then(([verificationResult, auditResult, sosResult, reportsResult, pendingResult, blockedResult, notificationResult]) => {
         setVerifications(verificationResult.users.map(partner => ({
@@ -314,6 +358,7 @@ export default function App() {
           urgent: true,
           sos: true,
           status: item.status,
+          category: 'sos',
           contact: item.contact,
           requester_name: item.requester_name,
           location_text: item.location_text,
@@ -322,7 +367,12 @@ export default function App() {
         setPendingListings(pendingResult.listings)
         setBlockedListings(blockedResult.listings)
         setFailedNotifications(notificationResult.notifications)
-      }).catch(error => notify(error instanceof Error ? error.message : 'Could not load administrator records.'))
+        setRoleDataState({ status: 'ready' })
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : t('Could not load administrator records.')
+        setRoleDataState({ status: 'error', message })
+        notify(message)
+      })
     } else if (user.role === 'NGO') {
       void Promise.all([
         api.get<{ requests: { id: number; type: string; location_text?: string | null; created_at: string; status: string }[] }>('/api/requests/incoming'),
@@ -341,6 +391,7 @@ export default function App() {
           icon: 'bed' as IconName,
           accepted: item.status === 'Accepted',
           status: item.status,
+          category: item.type === 'accommodation' ? 'accommodation' as const : 'shelter' as const,
         })),
         ...sosResult.requests.map(item => ({
           id: item.id,
@@ -355,10 +406,15 @@ export default function App() {
           contact: item.contact,
           requester_name: item.requester_name,
           location_text: item.location_text,
+          category: 'sos' as const,
         })),
         ])
+        setRoleDataState({ status: 'ready' })
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : t('Could not load incoming requests.')
+        setRoleDataState({ status: 'error', message })
+        notify(message)
       })
-        .catch(error => notify(error instanceof Error ? error.message : 'Could not load incoming requests.'))
     } else if (user.role === 'HOST') {
       void Promise.all([
         api.get<{ requests: { id: number; type: string; location_text?: string | null; created_at: string; status: string }[] }>('/api/requests/incoming'),
@@ -373,9 +429,14 @@ export default function App() {
           icon: 'home',
           accepted: item.status === 'Accepted',
           status: item.status,
+          category: item.type === 'accommodation' ? 'accommodation' : 'shelter',
         })))
+        setRoleDataState({ status: 'ready' })
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : t('Could not load incoming requests.')
+        setRoleDataState({ status: 'error', message })
+        notify(message)
       })
-        .catch(error => notify(error instanceof Error ? error.message : 'Could not load incoming requests.'))
     } else {
       void Promise.all([
         api.get<{ requests: { id: number; type: string; status: string; created_at: string; shelter_id: number | null; accommodation_id: number | null; shelter_name?: string; shelter_area?: string }[] }>('/api/requests/mine'),
@@ -390,11 +451,16 @@ export default function App() {
           icon: 'bed',
           accepted: item.status === 'Accepted',
           status: item.status,
+          category: item.type === 'accommodation' ? 'accommodation' : 'shelter',
           listing_type: item.shelter_id ? 'shelter' : item.accommodation_id ? 'accommodation' : undefined,
           listing_id: item.shelter_id || item.accommodation_id || undefined,
         })))
+        setRoleDataState({ status: 'ready' })
+      }).catch(error => {
+        const message = error instanceof Error ? error.message : t('Could not load your requests.')
+        setRoleDataState({ status: 'error', message })
+        notify(message)
       })
-        .catch(error => notify(error instanceof Error ? error.message : 'Could not load your requests.'))
     }
   }
   useEffect(() => {
@@ -736,13 +802,26 @@ export default function App() {
       if (authUser) loadRoleData(authUser)
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not submit your rating.'))
   }
-  const navAction = (label: string) => {
+  const navAction = (label: string, role: 'user' | 'ngo' | 'host' | 'admin') => {
     const map: Record<string, Modal> = { 'My Requests': 'requests', 'Help Requests': 'requests', 'Safety Helplines': 'helplines', Ratings: 'ratings', Reports: 'reports', Settings: 'settings', Shelters: 'shelters', Accommodations: 'accommodations', Services: 'services', Alerts: 'alerts', Verification: 'verification', 'Audit Log': 'audit', 'SOS Queue': 'sos-queue' }
+    if (role === 'admin' && label === 'Verification') {
+      setAdminTab('Pending Verifications')
+      return
+    }
+    if (role === 'admin' && label === 'Reports') {
+      setAdminTab('Reports')
+      return
+    }
+    if ((role === 'ngo' || role === 'host') && ['Shelters', 'Services', 'Accommodations'].includes(label)) {
+      partnerWorkspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      partnerWorkspaceRef.current?.focus({ preventScroll: true })
+      return
+    }
     if (label !== 'Dashboard') open(map[label] || 'about')
   }
   function Sidebar({ role, items, active = 'Dashboard' }: { role: 'user' | 'ngo' | 'host' | 'admin'; items: [IconName, string][]; active?: string }) {
     const partner = role === 'ngo' || role === 'host'
-    return <aside className="sidebar"><Logo label={t('WarBridge')}/><nav aria-label={t(`${role} navigation`)}>{items.map(([icon, label]) => <button key={label} className={`side-link ${label === active ? 'active' : ''}`} onClick={() => navAction(label)}><Icon name={icon} /><span>{t(label)}</span></button>)}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Host' : 'NGO')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('System Status') : t('Civilian account')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('All systems operational') : t('Stay Safe Together')}</small></div></div></aside>
+    return <aside className="sidebar"><Logo label={t('WarBridge')}/><nav aria-label={t(`${role} navigation`)}>{items.map(([icon, label]) => <button key={label} className={`side-link ${label === active ? 'active' : ''}`} onClick={() => navAction(label, role)}><Icon name={icon} /><span>{t(label)}</span></button>)}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Host' : 'NGO')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('Administrator account') : t('Civilian account')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('Platform moderation tools') : t('Stay Safe Together')}</small></div></div></aside>
   }
   function Profile({ name, initial }: { name: string; initial: string }) {
     return <button className="profile" onClick={() => open('settings')}><span className="avatar">{initial}</span><span>{name}</span><Icon name="chevron" size={12}/></button>
@@ -835,15 +914,34 @@ export default function App() {
     </>
   }
 
-  const renderPublicResourceState = () => {
-    if (publicResourceStatus === 'loading') {
-      return <p className="empty-state" role="status">{t("Loading verified resources…")}</p>
+  const activePublicResource: PublicResourceKey = modal === 'accommodations' ? 'accommodations' : modal === 'services' ? 'services' : modal === 'alerts' ? 'alerts' : 'shelters'
+  const publicResourceStatus = publicResourceStates[activePublicResource].status
+  const renderPublicResourceState = (resource: PublicResourceKey = activePublicResource) => {
+    const state = publicResourceStates[resource]
+    if (state.status === 'loading') {
+      const loadingMessages: Record<PublicResourceKey, string> = {
+        shelters: 'Loading verified shelters…',
+        accommodations: 'Loading host stays…',
+        services: 'Loading verified services…',
+        alerts: 'Loading community alerts…',
+      }
+      return <p className="empty-state" role="status">{t(loadingMessages[resource])}</p>
     }
-    if (publicResourceStatus === 'error') {
-      return <div className="resource-load-error" role="alert"><p>{t("Could not load current resources. Check your connection and try again.")}</p><button className="outline-button" onClick={loadPublicResources}>{t("Try again")}</button></div>
+    if (state.status === 'error') {
+      return <div className="resource-load-error" role="alert"><p>{state.message}</p><button className="outline-button" onClick={() => loadPublicResource(resource)}>{t("Try again")}</button></div>
     }
     return null
   }
+  const renderRoleDataState = () => {
+    if (roleDataState.status === 'loading') {
+      return <p className="empty-state" role="status">{t("Loading dashboard data…")}</p>
+    }
+    if (roleDataState.status === 'error') {
+      return <div className="resource-load-error" role="alert"><p>{roleDataState.message}</p><button className="outline-button" onClick={() => authUser && loadRoleData(authUser)}>{t("Try again")}</button></div>
+    }
+    return null
+  }
+  const roleDataMetric = (value: number) => roleDataState.status === 'ready' ? formatNumber(value) : t('—')
   const matchingShelters = apiShelters.filter(shelter =>
      matchesLocation(shelter, city) && (!womenOnly || shelter.women_safe),
   )
@@ -851,9 +949,73 @@ export default function App() {
     matchesLocation(item, city) && (!womenOnly || item.women_only)
   )
   const matchingServices = apiServices.filter(service =>
-    service.city.toLowerCase().includes(city.trim().toLowerCase())
+    matchesLocation(service, city)
     && (!serviceCategoryFilter || service.category === serviceCategoryFilter),
   )
+  const requestQuery = requestSearch.trim().toLowerCase()
+  const requestCategories = Array.from(new Set(requests.map(request => request.category).filter((category): category is NonNullable<RequestItem['category']> => Boolean(category))))
+  const requestStatuses = Array.from(new Set(requests.map(request => request.status).filter((status): status is string => Boolean(status))))
+  const filteredIncomingRequests = requests.filter(request =>
+    (requestStatusFilter === 'all' || request.status === requestStatusFilter)
+    && (requestCategoryFilter === 'all' || request.category === requestCategoryFilter)
+    && (!requestQuery || `${request.title} ${request.city} ${request.status || ''} ${request.category || ''}`.toLowerCase().includes(requestQuery)),
+  )
+  const adminQuery = adminSearch.trim().toLowerCase()
+  const matchesAdminSearch = (...values: (string | number | null | undefined)[]) =>
+    !adminQuery || values.some(value => String(value ?? '').toLowerCase().includes(adminQuery))
+  const adminStatusOptions = adminTab === 'Pending Verifications'
+    ? Array.from(new Set(verifications.map(item => item.verification_status || 'Submitted')))
+    : adminTab === 'Failed Notifications'
+      ? Array.from(new Set(failedNotifications.map(item => item.status)))
+      : adminTab === 'SOS'
+        ? Array.from(new Set(adminSos.map(item => item.status || 'Unknown')))
+        : []
+  const filteredVerifications = verifications.filter(item =>
+    (adminStatusFilter === 'all' || (item.verification_status || 'Submitted') === adminStatusFilter)
+    && matchesAdminSearch(item.name, item.role, item.verification_status, item.id),
+  )
+  const filteredPendingListings = pendingListings.filter(item =>
+    matchesAdminSearch(item.label, item.owner_name, item.listing_type, item.id),
+  )
+  const filteredReports = adminReports.filter(item =>
+    matchesAdminSearch(item.listing_type, item.listing_id, item.reason),
+  )
+  const filteredBlockedListings = blockedListings.filter(item =>
+    matchesAdminSearch(item.label, item.owner_name, item.listing_type, item.id),
+  )
+  const filteredFailedNotifications = failedNotifications.filter(item =>
+    (adminStatusFilter === 'all' || item.status === adminStatusFilter)
+    && matchesAdminSearch(item.channel, item.status, item.request_id, item.last_error_code),
+  )
+  const filteredAdminSos = adminSos.filter(item =>
+    (adminStatusFilter === 'all' || item.status === adminStatusFilter)
+    && matchesAdminSearch(item.status, item.title, item.city, item.id),
+  )
+  const noAdminRecords = (hasRecords: boolean, message: string) => (
+    <div className="empty-state">{t(hasRecords ? 'No records match the current filters.' : message)}</div>
+  )
+  const listingTypeLabel = (type: string) => t(
+    type === 'accommodation' ? 'Accommodation' : type === 'service' ? 'Service' : 'Shelter',
+  )
+  const renderAdminRecords = () => {
+    if (roleDataState.status !== 'ready') return renderRoleDataState()
+    if (adminTab === 'Pending Verifications') {
+      return filteredVerifications.length ? filteredVerifications.map(org => <div className="verification-row" key={org.id}><span className="org-icon"><Icon name="user" size={27}/></span><div className="org-info"><strong>{org.name}</strong><small>{t(org.role)} {t(org.verification_status || "Submitted")} {org.time}</small></div><button className="outline-button" onClick={() => { setSelectedOrg(org.name); setSelectedOrgId(org.id); setVerificationNotes(org.verification_review_notes || ''); setVerificationExpiresAt(localDateTimeInput(org.verification_expires_at || null)); open('verification') }}>{t("View")}</button><button className="approve-button" onClick={() => decide(org.id, true)}>{t("Approve")}</button><button className="reject-button" onClick={() => decide(org.id, false)}>{t("Reject")}</button></div>) : noAdminRecords(verifications.length > 0, 'No pending partner verifications.')
+    }
+    if (adminTab === 'Pending Listings') {
+      return filteredPendingListings.length ? filteredPendingListings.map(listing => <div className="verification-row" key={`${listing.listing_type}-${listing.id}`}><div className="org-info"><strong>{listing.label}</strong><small>{listingTypeLabel(listing.listing_type)} {' '}{t("· Submitted by")}{' '}{listing.owner_name} {' '}{t("·")}{' '}{formatDate(listing.updated_at, true)}</small></div><button className="approve-button" onClick={() => moderateListing(listing, 'approve')}>{t("Approve")}</button><button className="reject-button" onClick={() => moderateListing(listing, 'block')}>{t("Block")}</button></div>) : noAdminRecords(pendingListings.length > 0, 'No listings awaiting review.')
+    }
+    if (adminTab === 'Reports') {
+      return filteredReports.length ? filteredReports.map(report => <div className="verification-row" key={report.id}><div className="org-info"><strong>{listingTypeLabel(report.listing_type)} {' '}{t("#")}{report.listing_id}</strong><small>{report.reason} {' '}{t("·")}{' '}{formatDate(report.created_at, true)}</small></div><button className="approve-button" onClick={() => decideReport(report.id, 'block')}>{t("Block listing")}</button><button className="outline-button" onClick={() => decideReport(report.id, 'dismiss')}>{t("Dismiss")}</button></div>) : noAdminRecords(adminReports.length > 0, 'No open reports.')
+    }
+    if (adminTab === 'Blocked Listings') {
+      return filteredBlockedListings.length ? filteredBlockedListings.map(listing => <div className="verification-row" key={`${listing.listing_type}-${listing.id}`}><div className="org-info"><strong>{listing.label}</strong><small>{listingTypeLabel(listing.listing_type)} {' '}{t("·")}{' '}{listing.owner_name} {' '}{t("·")}{' '}{formatDate(listing.updated_at, true)}</small></div><button className="outline-button" onClick={() => moderateListing(listing, 'unblock')}>{t("Unblock")}</button></div>) : noAdminRecords(blockedListings.length > 0, 'No blocked listings.')
+    }
+    if (adminTab === 'Failed Notifications') {
+      return filteredFailedNotifications.length ? filteredFailedNotifications.map(item => <div className="verification-row" key={item.id}><div className="org-info"><strong>{t(item.channel)} {' '}{t("·")}{' '}{t(item.status || 'Unknown')}</strong><small>{t("SOS request #")}{item.request_id} {' '}{t("·")}{' '}{t("Attempts")}{t(":")} {formatNumber(item.attempt_count)} {' '}{t("·")}{' '}{formatDate(item.updated_at, true)}{item.last_error_code && <> {' '}{t("·")}{' '}{item.last_error_code}</>}</small></div><button className="outline-button" onClick={() => retryNotification(item.id)}>{t("Retry")}</button></div>) : noAdminRecords(failedNotifications.length > 0, 'No failed emergency notifications.')
+    }
+    return filteredAdminSos.length ? filteredAdminSos.map(item => <div className="verification-row" key={item.id}><div className="org-info"><strong>{t("Emergency request #")}{item.id}</strong><small>{t(item.status || 'Unknown')} {' '}{t("·")}{' '}{item.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(item); open('request-detail') }}>{t(item.status === 'Escalated' ? 'View details' : 'Monitor queue')}</button></div>) : noAdminRecords(adminSos.length > 0, 'No unresolved SOS requests.')
+  }
 
   return <div className="app-shell">
     <header className="view-header">{view !== 'home' && <nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav>}<label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
@@ -992,9 +1154,9 @@ export default function App() {
       <div className="dashboard-main user-main">
         <div className="topbar"><span className="workspace-label">{t("YOUR SAFE SPACE")}</span><div className="topbar-right"><button className="notification" aria-label={t("View notifications")} onClick={() => open('alerts')}><Icon name="bell"/><span>{alerts.length}</span></button><Profile name={authUser?.name || 'User'} initial={(authUser?.name || 'U').slice(0, 1).toUpperCase()}/></div></div>
         <div className="welcome"><div><h2>{t("Welcome back!")}</h2><p>{t("You’re not alone. Help is here.")}</p></div><span className="verified-badge"><Icon name="user" size={16}/> {' '}{t("Civilian account")}</span></div>
-        <div className="stats-grid"><div className="stat"><span className="stat-icon"><Icon name="home" size={31}/></span><div><strong>{requests.filter(item => item.status === 'Pending' || item.status === 'Accepted').length}</strong><small>{t("Active Requests")}</small></div></div><div className="stat"><span className="stat-icon gold"><Icon name="star" size={30}/></span><div><strong>{formatNumber(ratings.length)}</strong><small>{t("Ratings submitted")}</small></div></div><div className="stat"><span className="stat-icon"><Icon name="check" size={31}/></span><div><strong>{formatNumber(requests.filter(item => item.status === 'Completed').length)}</strong><small>{t("Completed Requests")}</small></div></div></div>
-        <div className="user-middle"><div className="surface help-progress"><div className="section-heading"><h3>{t("Your Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={13}/></button></div><div className="request-list">{requests.length ? requests.map(item => <article className="request-row" key={`mine-${item.id}`}><span className="request-icon"><Icon name={item.icon} size={24}/></span><div className="request-info"><strong>{item.title}</strong><small>{item.city} {' '}{t("·")}{' '}{item.status ? t(item.status || 'Unknown') : t("Unknown")}</small></div></article>) : <div className="empty-state"><p>{t("Your request activity will appear here.")}</p></div>}</div></div><div className="surface helplines-card"><h3>{t("Safety Helplines")}</h3><Helplines/><button className="text-link helplines-more" onClick={() => open('helplines')}>{t("View More")}{' '}<Icon name="arrow" size={11}/></button></div></div>
-        <div className="impact-banner"><div className="banner-art"><Icon name="heart" size={64}/></div><div><h3>{t("Together, we can rebuild.")}</h3><p>{t("Support. Shelter. Hope.")}</p></div><button className="primary" onClick={() => open('donate')}>{t("Get involved")}{' '}<Icon name="arrow" size={13}/></button></div>
+        <div className="stats-grid"><div className="stat"><span className="stat-icon"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(requests.filter(item => item.status === 'Pending' || item.status === 'Accepted').length)}</strong><small>{t("Active Requests")}</small></div></div><div className="stat"><span className="stat-icon gold"><Icon name="star" size={30}/></span><div><strong>{roleDataMetric(ratings.length)}</strong><small>{t("Ratings submitted")}</small></div></div><div className="stat"><span className="stat-icon"><Icon name="check" size={31}/></span><div><strong>{roleDataMetric(requests.filter(item => item.status === 'Completed').length)}</strong><small>{t("Completed Requests")}</small></div></div></div>
+        <div className="user-middle"><div className="surface help-progress"><div className="section-heading"><h3>{t("Your Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={13}/></button></div><div className="request-list">{roleDataState.status === 'ready' ? requests.length ? requests.map(item => <article className="request-row" key={`mine-${item.id}`}><span className="request-icon"><Icon name={item.icon} size={24}/></span><div className="request-info"><strong>{item.title}</strong><small>{item.city} {' '}{t("·")}{' '}{item.status ? t(item.status || 'Unknown') : t("Unknown")}</small></div></article>) : <div className="empty-state"><p>{t("You have not submitted any support requests yet.")}</p></div> : renderRoleDataState()}</div></div><div className="surface helplines-card"><h3>{t("Safety Helplines")}</h3><Helplines/><button className="text-link helplines-more" onClick={() => open('helplines')}>{t("View More")}{' '}<Icon name="arrow" size={11}/></button></div></div>
+        <div className="impact-banner"><div className="banner-art"><Icon name="heart" size={64}/></div><div><h3>{t("Together, we can rebuild.")}</h3><p>{t("Support. Shelter. Hope.")}</p></div><button className="primary" onClick={() => open('about')}>{t("Learn More")}{' '}<Icon name="arrow" size={13}/></button></div>
       </div>
     </section>
 
@@ -1002,8 +1164,12 @@ export default function App() {
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
       <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? [['home', 'Dashboard'], ['requests', 'Help Requests'], ['home', 'Accommodations'], ['settings', 'Settings']] : [['home', 'Dashboard'], ['home', 'Help Requests'], ['alert', 'SOS Queue'], ['bed', 'Shelters'], ['medical', 'Services'], ['megaphone', 'Alerts'], ['report', 'Reports'], ['settings', 'Settings']]}/>
       <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{authUser?.role === 'HOST' ? t("Host Dashboard") : t("NGO Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p></div></div>
-        <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{formatNumber(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{formatNumber(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{formatNumber(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
-        <div className="ngo-middle"><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-list">{requests.length ? requests.map(request => <div className="request-row" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}><span className={`request-icon ${request.urgent ? 'urgent' : ''}`}>{request.urgent ? t("SOS") : <Icon name={request.icon} size={28}/>}</span><div className="request-info"><strong>{request.title}{request.urgent && <i/>}</strong><small>{request.city} {' '}{t("·")}{' '}{request.status ? t(request.status) : request.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View")}</button>{request.sos ? <button className={`accept-button ${request.accepted ? 'accepted' : ''}`} disabled={request.accepted} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button> : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></> : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : <span className="verified-tag">{t(request.status || 'Unknown')}</span>}</div>) : <p className="empty-state">{t("No incoming requests.")}</p>}</div></div>
+        <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
+        <div className="ngo-middle" ref={partnerWorkspaceRef} tabIndex={-1} role="region" aria-label={t("Partner management workspace")}><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-filters data-filters">
+          <label><span>{t("Search requests")}</span><input aria-label={t("Search incoming requests")} value={requestSearch} onChange={event => setRequestSearch(event.target.value)}/></label>
+          <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
+          <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category} value={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
+        </div><div className="request-list">{roleDataState.status !== 'ready' ? renderRoleDataState() : requests.length === 0 ? <p className="empty-state">{t("No incoming requests.")}</p> : filteredIncomingRequests.length ? filteredIncomingRequests.map(request => <div className="request-row" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}><span className={`request-icon ${request.urgent ? 'urgent' : ''}`}>{request.urgent ? t("SOS") : <Icon name={request.icon} size={28}/>}</span><div className="request-info"><strong>{request.title}{request.urgent && <i/>}</strong><small>{request.city} {' '}{t("·")}{' '}{request.status ? t(request.status) : request.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View")}</button>{request.sos ? <button className={`accept-button ${request.accepted ? 'accepted' : ''}`} disabled={request.accepted} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button> : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></> : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : <span className="verified-tag">{t(request.status || 'Unknown')}</span>}</div>) : <p className="empty-state">{t("No incoming requests match these filters.")}</p>}</div></div>
           {authUser?.role === 'HOST' || authUser?.role === 'NGO' ? <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label>{authUser.role === 'NGO' && <label>{t("Phone")}<input required type="tel" autoComplete="tel" maxLength={40} value={listingPhone} onChange={event => setListingPhone(event.target.value)}/></label>}<label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit for review")}</button>{!authUser.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form> : null}
           {authUser?.role === 'NGO' && <>
             <form className="surface post-alert" onSubmit={createService}>
@@ -1053,12 +1219,8 @@ export default function App() {
       <div className="dashboard-main admin-main"><div className="topbar"><span className="workspace-label">{t("TRUST & SAFETY")}</span><Profile name={authUser?.name || 'Administrator'} initial={(authUser?.name || 'A').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{t("Admin Panel")}</h2><p>{t("Verify. Monitor. Ensure Safety.")}</p></div><Icon name="shield" size={85} className="admin-shield"/></div>
         <div className="admin-middle"><div className="verification-section"><div className="tabs" role="tablist" aria-label={t("Admin lists")}>{['Pending Verifications', 'Pending Listings', 'Reports', 'Blocked Listings', 'Failed Notifications', 'SOS'].map(tab => {
           const count = tab === 'Pending Verifications' ? verifications.length : tab === 'Pending Listings' ? pendingListings.length : tab === 'Reports' ? adminReports.length : tab === 'Blocked Listings' ? blockedListings.length : tab === 'Failed Notifications' ? failedNotifications.length : adminSos.length
-          return <button key={tab} role="tab" aria-selected={adminTab === tab} onClick={() => setAdminTab(tab)} className={adminTab === tab ? 'selected' : ''}>{t(tab)} {' '}{t("(")}{count}{t(")")}</button>
-        })}</div><div className="surface verification-list">{adminTab === 'Pending Verifications' ? verifications.length ? verifications.map(org => <div className="verification-row" key={org.id}><span className="org-icon"><Icon name="user" size={27}/></span><div className="org-info"><strong>{org.name}</strong><small>{t(org.role)} {t(org.verification_status || "Submitted")} {org.time}</small></div><button className="outline-button" onClick={() => { setSelectedOrg(org.name); setSelectedOrgId(org.id); setVerificationNotes(org.verification_review_notes || ''); setVerificationExpiresAt(localDateTimeInput(org.verification_expires_at || null)); open('verification') }}>{t("View")}</button><button className="approve-button" onClick={() => decide(org.id, true)}>{t("Approve")}</button><button className="reject-button" onClick={() => decide(org.id, false)}>{t("Reject")}</button></div>) : <div className="empty-state">{t("No pending partner verifications.")}</div>
-          : adminTab === 'Pending Listings' ? pendingListings.length ? pendingListings.map(listing => <div className="verification-row" key={`${listing.listing_type}-${listing.id}`}><div className="org-info"><strong>{listing.label}</strong><small>{listing.listing_type} {' '}{t("· Submitted by")}{' '}{listing.owner_name}</small></div><button className="approve-button" onClick={() => moderateListing(listing, 'approve')}>{t("Approve")}</button><button className="reject-button" onClick={() => moderateListing(listing, 'block')}>{t("Block")}</button></div>) : <div className="empty-state">{t("No listings awaiting review.")}</div>
-          : adminTab === 'Reports' ? adminReports.length ? adminReports.map(report => <div className="verification-row" key={report.id}><div className="org-info"><strong>{report.listing_type} {' '}{t("#")}{report.listing_id}</strong><small>{report.reason}</small></div><button className="approve-button" onClick={() => decideReport(report.id, 'block')}>{t("Block listing")}</button><button className="outline-button" onClick={() => decideReport(report.id, 'dismiss')}>{t("Dismiss")}</button></div>) : <div className="empty-state">{t("No open reports.")}</div>
-          : adminTab === 'Blocked Listings' ? blockedListings.length ? blockedListings.map(listing => <div className="verification-row" key={`${listing.listing_type}-${listing.id}`}><div className="org-info"><strong>{listing.label}</strong><small>{listing.listing_type} {' '}{t("·")}{' '}{listing.owner_name}</small></div><button className="outline-button" onClick={() => moderateListing(listing, 'unblock')}>{t("Unblock")}</button></div>) : <div className="empty-state">{t("No blocked listings.")}</div>
-          : adminTab === 'Failed Notifications' ? failedNotifications.length ? failedNotifications.map(item => <div className="verification-row" key={item.id}><div className="org-info"><strong>{t(item.channel)} {' '}{t("·")}{' '}{t(item.status || 'Unknown')}</strong><small>{t("SOS request #")}{item.request_id} {' '}{t("·")}{' '}{t("Attempts")}{t(":")} {formatNumber(item.attempt_count)} {' '}{t("·")}{' '}{formatDate(item.updated_at, true)}{item.last_error_code && <> {' '}{t("·")}{' '}{item.last_error_code}</>}</small></div><button className="outline-button" onClick={() => retryNotification(item.id)}>{t("Retry")}</button></div>) : <div className="empty-state">{t("No failed emergency notifications.")}</div> : adminSos.length ? adminSos.map(item => <div className="verification-row" key={item.id}><div className="org-info"><strong>{t("Emergency request #")}{item.id}</strong><small>{t(item.status || 'Unknown')} {' '}{t("·")}{' '}{item.time}</small></div><button className="outline-button" onClick={() => open('sos-queue')}>{t("Monitor queue")}</button></div>) : <div className="empty-state">{t("No unresolved SOS requests.")}</div>}</div></div><div className="surface activity"><div className="section-heading"><h3>{t("Recent Activity")}</h3><button className="text-link" onClick={() => open('audit')}>{t("View all")}{' '}<Icon name="arrow" size={11}/></button></div>{auditEntries.length ? auditEntries.slice(0, 5).map((entry, index) => <p className="audit-row" key={`${entry.action}-${entry.target_id}-${index}`}>{entry.action} {' '}{t("·")}{' '}{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</div></div>
+          return <button key={tab} role="tab" aria-selected={adminTab === tab} onClick={() => { setAdminTab(tab); setAdminSearch(''); setAdminStatusFilter('all') }} className={adminTab === tab ? 'selected' : ''}>{t(tab)} {' '}{t("(")}{count}{t(")")}</button>
+        })}</div><div className="request-filters data-filters">{roleDataState.status === 'ready' && <><label><span>{t("Search records")}</span><input aria-label={t("Search administrator records")} value={adminSearch} onChange={event => setAdminSearch(event.target.value)}/></label>{adminStatusOptions.length > 0 && <label><span>{t("Status")}</span><select aria-label={t("Filter administrator records by status")} value={adminStatusFilter} onChange={event => setAdminStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{adminStatusOptions.map(status => <option key={status} value={status}>{t(status || 'Unknown')}</option>)}</select></label>}</>}</div><div className="surface verification-list">{renderAdminRecords()}</div></div><div className="surface activity"><div className="section-heading"><h3>{t("Recent Activity")}</h3><button className="text-link" onClick={() => open('audit')}>{t("View all")}{' '}<Icon name="arrow" size={11}/></button></div>{auditEntries.length ? auditEntries.slice(0, 5).map((entry, index) => <p className="audit-row" key={`${entry.action}-${entry.target_id}-${index}`}>{entry.action} {' '}{t("·")}{' '}{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</div></div>
         <section className="surface analytics-panel" aria-label={t("Platform analytics")}>
           <div className="analytics-heading"><div><h3>{t("Platform Analytics")}</h3><p>{t("Live counts for users, requests, listings, and SOS.")}</p></div><button className="outline-button" disabled={adminAnalytics.status === 'loading'} onClick={loadAdminAnalytics}>{t("Refresh")}</button></div>
           {renderAdminAnalytics()}

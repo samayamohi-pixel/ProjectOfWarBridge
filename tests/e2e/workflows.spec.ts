@@ -88,7 +88,7 @@ async function submitRequestAndComplete(
   const listing = page.locator('.listing').filter({ hasText: publicListingName })
   await expect(listing).toBeVisible()
   await listing.getByRole('button', { name: listingButton, exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Help request submitted')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Help request submitted')
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await signOut(page, displaced.name)
@@ -96,10 +96,10 @@ async function submitRequestAndComplete(
   const request = page.locator('.request-row:visible').first()
   await expect(request).toBeVisible()
   await request.getByRole('button', { name: 'Accept', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Request accepted')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Request accepted')
   await expect(request.getByRole('button', { name: 'Complete', exact: true })).toBeVisible()
   await request.getByRole('button', { name: 'Complete', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Request completed')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Request completed')
 
   await signOut(page, partnerName)
   await signIn(page, 'My Support', 'Displaced', displaced.email, 'Welcome back!')
@@ -107,7 +107,7 @@ async function submitRequestAndComplete(
   await expect(page.getByRole('heading', { name: 'Share your experience.' })).toBeVisible()
   await page.getByLabel('Comment').fill('Helpful, respectful support.')
   await page.getByRole('button', { name: 'Submit rating', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Your rating was saved')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Your rating was saved')
   await page.getByRole('button', { name: 'Close dialog' }).click()
 }
 
@@ -166,7 +166,7 @@ test('runs NGO shelter and service publishing, moderation, request, and rating w
   await serviceForm.getByLabel('Category').selectOption('Food')
   await serviceForm.getByLabel('City', { exact: true }).fill(serviceCity)
   await serviceForm.getByRole('button', { name: 'Submit service for review', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Service submitted for administrator review.')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Service submitted for administrator review.')
   await signOut(page, ngo.name)
 
   await signIn(page, 'Trust & Safety', 'Administrator', adminEmail, 'Admin Panel')
@@ -208,7 +208,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   const stay = page.locator('.listing').filter({ hasText: city })
   await expect(stay).toBeVisible()
   await stay.getByRole('button', { name: 'Request stay', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Help request submitted')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Help request submitted')
   await page.getByRole('button', { name: 'Close dialog' }).click()
   await page.getByRole('button', { name: 'Open your portal', exact: true }).click()
   await signOut(page, displaced.name)
@@ -216,7 +216,31 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   const request = page.locator('.request-row:visible').first()
   await expect(request).toBeVisible()
   await request.getByRole('button', { name: 'Accept', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Request accepted')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Request accepted')
+})
+
+test('keeps public resources available when one resource endpoint fails', async ({ page }) => {
+  await page.route('**/api/public/shelters', route => route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } }))
+  await page.route('**/api/public/alerts', route => route.fulfill({
+    json: {
+      alerts: [{
+        id: 900003,
+        title: 'Independent alert endpoint',
+        message: 'This alert remains available.',
+        type: 'Warning',
+        partner_name: 'Community Partner',
+        created_at: new Date().toISOString(),
+        expires_at: null,
+      }],
+    },
+  }))
+  await page.reload()
+
+  await page.getByRole('button', { name: 'Find Shelters', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+  await page.getByRole('navigation', { name: 'Public navigation' }).getByRole('button', { name: 'Alerts', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Independent alert endpoint' })).toBeVisible()
 })
 
 test('searches shelters and accommodations by case-insensitive city and area', async ({ page }) => {
@@ -382,7 +406,7 @@ test('publishes a partner alert and displays it publicly', async ({ page }) => {
   await page.getByLabel('Title', { exact: true }).fill(title)
   await page.getByLabel('Message', { exact: true }).fill('Community meals are available today.')
   await page.getByRole('button', { name: 'Post alert', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('Community alert posted')
+  await expect(page.locator('.toast[role="status"]')).toContainText('Community alert posted')
   await page.getByRole('button', { name: 'Find Help', exact: true }).click()
   await page.getByRole('button', { name: 'Alerts', exact: true }).click()
   await expect(page.getByRole('heading', { name: title })).toBeVisible()
