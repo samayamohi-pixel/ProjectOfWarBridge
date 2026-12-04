@@ -94,6 +94,11 @@ class Database:
         "audit_log",
         "rate_limit_events",
         "emergency_notifications",
+        "inventory_items",
+        "inventory_events",
+        "resource_requests",
+        "request_analysis",
+        "allocations",
     }
 
     def __init__(self, connection, dialect, pool=None):

@@ -32,7 +32,7 @@ from verification_adapter import (
 
 
 APP_ENV = os.getenv("WARBRIDGE_ENV", "production").strip().lower()
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 PROCESS_STARTED_AT = time.monotonic()
 REQUEST_ID_PATTERN = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-"
@@ -486,6 +486,114 @@ def init_db():
             """
         )
         db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(4,?)", (utcnow(),))
+        if current_version < 5:
+            db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS inventory_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider_id INTEGER NOT NULL REFERENCES users(id),
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                unit TEXT NOT NULL,
+                available_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
+                reserved_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
+                consumed_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
+                low_stock_threshold DOUBLE PRECISION NOT NULL DEFAULT 0,
+                storage_location TEXT,
+                expiry_date TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                CHECK(available_quantity >= 0),
+                CHECK(reserved_quantity >= 0),
+                CHECK(consumed_quantity >= 0),
+                CHECK(low_stock_threshold >= 0)
+            );
+
+            CREATE TABLE IF NOT EXISTS inventory_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+                provider_id INTEGER NOT NULL REFERENCES users(id),
+                event_type TEXT NOT NULL,
+                quantity DOUBLE PRECISION NOT NULL,
+                reason TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS resource_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requester_id INTEGER NOT NULL REFERENCES users(id),
+                category TEXT,
+                resource_name TEXT,
+                quantity DOUBLE PRECISION,
+                unit TEXT,
+                city TEXT,
+                area TEXT,
+                urgency TEXT NOT NULL DEFAULT 'medium',
+                description TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Pending',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS request_analysis (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                resource_request_id INTEGER NOT NULL REFERENCES resource_requests(id),
+                extracted_category TEXT,
+                extracted_resource_name TEXT,
+                extracted_quantity DOUBLE PRECISION,
+                extracted_unit TEXT,
+                extracted_city TEXT,
+                extracted_area TEXT,
+                extracted_urgency TEXT,
+                confidence DOUBLE PRECISION NOT NULL DEFAULT 0,
+                duplicate_candidate INTEGER NOT NULL DEFAULT 0,
+                duplicate_reason TEXT,
+                model_name TEXT,
+                analysis_status TEXT NOT NULL DEFAULT 'Completed',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS allocations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                resource_request_id INTEGER NOT NULL REFERENCES resource_requests(id),
+                provider_id INTEGER NOT NULL REFERENCES users(id),
+                inventory_item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+                suggested_quantity DOUBLE PRECISION NOT NULL,
+                approved_quantity DOUBLE PRECISION,
+                match_score DOUBLE PRECISION NOT NULL DEFAULT 0,
+                match_reason TEXT,
+                status TEXT NOT NULL DEFAULT 'Suggested',
+                approved_by INTEGER REFERENCES users(id),
+                approved_at TEXT,
+                fulfilled_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_inventory_provider
+                ON inventory_items(provider_id);
+
+            CREATE INDEX IF NOT EXISTS idx_inventory_category
+                ON inventory_items(provider_id, category);
+
+            CREATE INDEX IF NOT EXISTS idx_resource_requests_status
+                ON resource_requests(status);
+
+            CREATE INDEX IF NOT EXISTS idx_resource_requests_location
+                ON resource_requests(city, area);
+
+            CREATE INDEX IF NOT EXISTS idx_request_analysis_request
+                ON request_analysis(resource_request_id);
+
+            CREATE INDEX IF NOT EXISTS idx_allocations_provider_status
+                ON allocations(provider_id, status);
+            """
+        )
+        db.execute(
+            "INSERT INTO schema_migrations(version,applied_at) VALUES(5,?)",
+            (utcnow(),),
+        )
+        current_version = 5
     db.commit()
 
     admin_email = os.getenv("WARBRIDGE_ADMIN_EMAIL")
