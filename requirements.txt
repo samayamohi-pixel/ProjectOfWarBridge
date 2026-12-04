@@ -1,0 +1,6 @@
+Flask
+flask-cors
+Werkzeug
+openai
+psycopg[binary]
+gunicorn
