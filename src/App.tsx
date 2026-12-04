@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { api, ApiError } from './api'
 import { availableLanguages, useI18n } from './i18n'
 function matchesLocation(
@@ -48,11 +48,56 @@ function Logo({ label }: { label: string }) {
 }
 type Modal = 'shelters' | 'accommodations' | 'services' | 'alerts' | 'about' | 'signin' | 'requests' | 'helplines' | 'ratings' | 'reports' | 'settings' | 'donate' | 'verification' | 'audit' | 'request-detail' | 'sos-queue' | null
 type View = 'home' | 'displaced' | 'ngo' | 'host' | 'admin'
+type ProviderSection = 'Dashboard' | 'Inventory' | 'Incoming Requests' | 'Matching & Allocation' | 'SOS Queue' | 'Shelters' | 'Services' | 'Alerts' | 'Reports' | 'Settings' | 'My Services' | 'Accommodations' | 'Medical Support' | 'Transport / Distribution'
+type AdminSection = 'Dashboard' | 'Organisation Verification' | 'Request Intelligence' | 'Demand Monitoring' | 'Anomaly Detection' | 'Reports' | 'Admin Assistant' | 'Audit Log' | 'Settings'
+const serviceProviderTypes = [
+  'Hospital / Medical Organisation',
+  'Shelter Operator',
+  'Accommodation Provider',
+  'Transport Provider',
+  'Relief Volunteer',
+  'Local Supplier',
+] as const
+const resourceProviderNavigation: [IconName, ProviderSection][] = [
+  ['home', 'Dashboard'],
+  ['bed', 'Inventory'],
+  ['requests', 'Incoming Requests'],
+  ['bolt', 'Matching & Allocation'],
+  ['alert', 'SOS Queue'],
+  ['home', 'Shelters'],
+  ['medical', 'Services'],
+  ['megaphone', 'Alerts'],
+  ['report', 'Reports'],
+  ['settings', 'Settings'],
+]
+const serviceProviderNavigation: [IconName, ProviderSection][] = [
+  ['home', 'Dashboard'],
+  ['medical', 'My Services'],
+  ['bed', 'Accommodations'],
+  ['medical', 'Medical Support'],
+  ['bolt', 'Transport / Distribution'],
+  ['requests', 'Incoming Requests'],
+  ['bed', 'Inventory'],
+  ['megaphone', 'Alerts'],
+  ['report', 'Reports'],
+  ['settings', 'Settings'],
+]
+const adminNavigation: [IconName, AdminSection][] = [
+  ['home', 'Dashboard'],
+  ['shield', 'Organisation Verification'],
+  ['requests', 'Request Intelligence'],
+  ['people', 'Demand Monitoring'],
+  ['alert', 'Anomaly Detection'],
+  ['report', 'Reports'],
+  ['bolt', 'Admin Assistant'],
+  ['requests', 'Audit Log'],
+  ['settings', 'Settings'],
+]
 const views: { id: View; label: string }[] = [
   { id: 'home', label: 'Find Help' },
-  { id: 'displaced', label: 'My Support' },
-  { id: 'ngo', label: 'Partner Hub' },
-  { id: 'host', label: 'Host Hub' },
+  { id: 'displaced', label: 'Civilian Support' },
+  { id: 'ngo', label: 'Resource Provider Hub' },
+  { id: 'host', label: 'Service Provider Hub' },
   { id: 'admin', label: 'Trust & Safety' },
 ]
 type RequestItem = { id: number; title: string; city: string; time: string; icon: IconName; accepted: boolean; urgent?: boolean; sos?: boolean; status?: string; category?: 'shelter' | 'accommodation' | 'sos'; contact?: string | null; requester_name?: string | null; location_text?: string | null; listing_type?: 'shelter' | 'accommodation'; listing_id?: number }
@@ -154,10 +199,19 @@ const localDateTimeInput = (value: string | null) => {
   const date = new Date(value)
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
+const displayRoleName = (role: AuthRole) => (
+  role === 'DISPLACED' ? 'Civilian'
+    : role === 'NGO' ? 'Resource Provider'
+      : role === 'HOST' ? 'Service Provider'
+        : 'Administrator'
+)
 
 export default function App() {
   const { language, setLanguage, t, formatDate, formatNumber, formatPhone } = useI18n()
   const [view, setView] = useState<View>('home')
+  const [providerSection, setProviderSection] = useState<ProviderSection>('Dashboard')
+  const [adminSection, setAdminSection] = useState<AdminSection>('Dashboard')
+  const [serviceProviderType, setServiceProviderType] = useState<(typeof serviceProviderTypes)[number]>('Accommodation Provider')
   const [modal, setModal] = useState<Modal>(null)
   const [toast, setToast] = useState('')
   const [sosStatus, setSosStatus] = useState<'idle' | 'locating' | 'sending' | 'submitted'>('idle')
@@ -549,10 +603,14 @@ export default function App() {
       setModal('signin')
       return
     }
+    if (target === 'ngo' || target === 'host') setProviderSection('Dashboard')
+    if (target === 'admin') setAdminSection('Dashboard')
     setView(target)
   }
   const openPortal = () => {
     if (!authUser) return
+    setProviderSection('Dashboard')
+    setAdminSection('Dashboard')
     setView(authUser.role === 'DISPLACED' ? 'displaced' : authUser.role === 'HOST' ? 'host' : authUser.role === 'ADMIN' ? 'admin' : 'ngo')
   }
   const accept = (id: number) => {
@@ -572,7 +630,7 @@ export default function App() {
   const claimSos = (id: number) => {
     void api.post(`/api/sos/${id}/claim`).then(() => {
       if (authUser) loadRoleData(authUser)
-      notify('SOS claimed. Contact details are now available to your NGO.')
+      notify('SOS claimed. Contact details are now available to your Resource Provider account.')
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not claim this SOS.'))
   }
   const updateSos = (id: number, action: 'escalate' | 'resolve') => {
@@ -632,6 +690,8 @@ export default function App() {
       setAuthPassword('')
       setShowAuthPassword(false)
       setModal(null)
+      setProviderSection('Dashboard')
+      setAdminSection('Dashboard')
       setView(user.role === 'ADMIN' ? 'admin' : user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : 'displaced')
       loadRoleData(user)
       if ((user.role === 'NGO' || user.role === 'HOST') && !user.verified) {
@@ -658,9 +718,11 @@ export default function App() {
       setAuthPassword('')
       setShowAuthPassword(false)
       setModal(null)
+      setProviderSection('Dashboard')
+      setAdminSection('Dashboard')
       setView(user.role === 'HOST' ? 'host' : user.role === 'DISPLACED' ? 'displaced' : 'ngo')
       loadRoleData(user)
-      notify(user.role === 'DISPLACED' ? 'Your account is ready.' : `${user.role} account created. Administrator verification is required before partner actions.`)
+      notify(user.role === 'DISPLACED' ? 'Your account is ready.' : `${user.role === 'HOST' ? 'Service Provider' : 'Resource Provider'} account created. Administrator verification is required before partner actions.`)
     }).catch(error => setAuthError(error instanceof Error ? error.message : 'Account could not be created.'))
       .finally(() => setAuthBusy(false))
   }
@@ -810,6 +872,28 @@ export default function App() {
     }
     if (role === 'admin' && label === 'Reports') {
       setAdminTab('Reports')
+      setAdminSection('Reports')
+    }
+    if (role === 'admin' && ['Dashboard', 'Organisation Verification', 'Request Intelligence', 'Demand Monitoring', 'Anomaly Detection', 'Reports', 'Admin Assistant', 'Audit Log', 'Settings'].includes(label)) {
+      setAdminSection(label as AdminSection)
+      if (label === 'Organisation Verification') setAdminTab('Pending Verifications')
+      if (label === 'Settings') {
+        setAdminSection('Dashboard')
+        open('settings')
+      }
+      return
+    }
+    if ((role === 'ngo' || role === 'host') && ['Dashboard', 'Inventory', 'Incoming Requests', 'Matching & Allocation', 'SOS Queue', 'Shelters', 'Services', 'Alerts', 'Reports', 'Settings', 'My Services', 'Accommodations', 'Medical Support', 'Transport / Distribution'].includes(label)) {
+      setProviderSection(label as ProviderSection)
+      if (label === 'SOS Queue') open('sos-queue')
+      if (label === 'Settings') {
+        setProviderSection('Dashboard')
+        open('settings')
+      }
+      if (['Shelters', 'Services', 'Alerts', 'My Services', 'Accommodations'].includes(label)) {
+        setProviderSection('Dashboard')
+        partnerWorkspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
       return
     }
     if ((role === 'ngo' || role === 'host') && ['Shelters', 'Services', 'Accommodations'].includes(label)) {
@@ -821,7 +905,7 @@ export default function App() {
   }
   function Sidebar({ role, items, active = 'Dashboard' }: { role: 'user' | 'ngo' | 'host' | 'admin'; items: [IconName, string][]; active?: string }) {
     const partner = role === 'ngo' || role === 'host'
-    return <aside className="sidebar"><Logo label={t('WarBridge')}/><nav aria-label={t(`${role} navigation`)}>{items.map(([icon, label]) => <button key={label} className={`side-link ${label === active ? 'active' : ''}`} onClick={() => navAction(label, role)}><Icon name={icon} /><span>{t(label)}</span></button>)}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Host' : 'NGO')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('Administrator account') : t('Civilian account')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('Platform moderation tools') : t('Stay Safe Together')}</small></div></div></aside>
+    return <aside className="sidebar"><Logo label={t(role === 'host' ? 'Service Provider' : role === 'ngo' ? 'Resource Provider' : 'WarBridge')}/><nav aria-label={t(role === 'host' ? 'Service Provider navigation' : role === 'ngo' ? 'Resource Provider navigation' : role === 'admin' ? 'Administrator navigation' : 'Civilian navigation')}>{items.map(([icon, label]) => { const selected = (partner ? providerSection : role === 'admin' ? adminSection : active) === label; return <button key={label} aria-label={t(label)} aria-current={selected ? 'page' : undefined} className={`side-link ${selected ? 'active' : ''}`} onClick={() => navAction(label, role)}><Icon name={icon} /><span>{t(label)}</span></button> })}</nav><div className="sidebar-status"><span className="status-check"><Icon name="check" size={13}/></span><div><strong>{partner ? `${t(role === 'host' ? 'Service Provider' : 'Resource Provider')} ${t(authUser?.verification_status || (authUser?.verified ? 'Approved' : 'Submitted'))}` : role === 'admin' ? t('Administrator account') : t('Civilian account')}</strong><small>{partner ? (authUser?.verified ? t('Trusted Partner') : t('Read-only access')) : role === 'admin' ? t('Platform moderation tools') : t('Stay Safe Together')}</small></div></div></aside>
   }
   function Profile({ name, initial }: { name: string; initial: string }) {
     return <button className="profile" onClick={() => open('settings')}><span className="avatar">{initial}</span><span>{name}</span><Icon name="chevron" size={12}/></button>
@@ -861,9 +945,9 @@ export default function App() {
           <h4>{t("Users & partners")}</h4>
           <div className="analytics-metrics">
             {metric('Total users', data.users.total)}
-            {metric('Displaced people', data.users.by_role.DISPLACED)}
-            {metric('NGOs', data.users.by_role.NGO, t('{verified} verified · {pending} pending', { verified: formatNumber(data.users.partners.NGO.verified), pending: formatNumber(data.users.partners.NGO.pending) }))}
-            {metric('Hosts', data.users.by_role.HOST, t('{verified} verified · {pending} pending', { verified: formatNumber(data.users.partners.HOST.verified), pending: formatNumber(data.users.partners.HOST.pending) }))}
+            {metric('Civilians', data.users.by_role.DISPLACED)}
+            {metric('Resource Providers', data.users.by_role.NGO, t('{verified} verified · {pending} pending', { verified: formatNumber(data.users.partners.NGO.verified), pending: formatNumber(data.users.partners.NGO.pending) }))}
+            {metric('Service Providers', data.users.by_role.HOST, t('{verified} verified · {pending} pending', { verified: formatNumber(data.users.partners.HOST.verified), pending: formatNumber(data.users.partners.HOST.pending) }))}
             {metric('Administrators', data.users.by_role.ADMIN)}
           </div>
         </section>
@@ -1016,6 +1100,105 @@ export default function App() {
     }
     return filteredAdminSos.length ? filteredAdminSos.map(item => <div className="verification-row" key={item.id}><div className="org-info"><strong>{t("Emergency request #")}{item.id}</strong><small>{t(item.status || 'Unknown')} {' '}{t("·")}{' '}{item.time}</small></div><button className="outline-button" onClick={() => { setSelectedRequest(item); open('request-detail') }}>{t(item.status === 'Escalated' ? 'View details' : 'Monitor queue')}</button></div>) : noAdminRecords(adminSos.length > 0, 'No unresolved SOS requests.')
   }
+  const renderProviderRequests = (items: RequestItem[]) => {
+    if (roleDataState.status !== 'ready') return renderRoleDataState()
+    if (!items.length) return <p className="empty-state">{t("No incoming requests.")}</p>
+    return items.map(request => <article className="listing provider-request-card" key={`${request.sos ? 'sos' : 'request'}-${request.id}`}>
+      <div className="provider-request-heading"><div><span className={request.sos ? 'pending-tag' : request.status === 'Accepted' || request.status === 'Completed' ? 'verified-tag' : 'pending-tag'}>{request.sos ? t("SOS") : t(request.status || "Unknown")}</span><h3>{request.title}</h3></div><strong>{t("Request ID")}{' '}{t("#")}{request.id}</strong></div>
+      <dl className="provider-request-fields">
+        <div><dt>{t("Location")}</dt><dd>{request.city || t("Not provided")}</dd></div>
+        <div><dt>{t("Requested quantity")}</dt><dd>{t("Not provided")}</dd></div>
+        <div><dt>{t("Urgency")}</dt><dd>{request.sos ? t("Emergency SOS") : t("Not provided")}</dd></div>
+        <div><dt>{t("Created")}</dt><dd>{request.time}</dd></div>
+        <div><dt>{t("Status")}</dt><dd>{t(request.status || "Unknown")}</dd></div>
+        <div><dt>{t("Duplicate warning")}</dt><dd>{t("Not available")}</dd></div>
+        {request.requester_name && request.accepted && <div><dt>{t("Requester")}</dt><dd>{request.requester_name}</dd></div>}
+      </dl>
+      <div className="button-row">
+        <button className="outline-button" onClick={() => { setSelectedRequest(request); open('request-detail') }}>{t("View details")}</button>
+        {request.sos ? <button className="accept-button" disabled={request.accepted || !authUser?.verified} onClick={() => claimSos(request.id)}>{request.accepted ? t("Claimed") : t("Claim SOS")}</button>
+          : request.status === 'Pending' ? <><button className="reject-button" onClick={() => updateRequest(request.id, 'reject')}>{t("Reject")}</button><button className="accept-button" onClick={() => accept(request.id)}>{t("Accept")}</button></>
+            : request.status === 'Accepted' ? <button className="accept-button" onClick={() => updateRequest(request.id, 'complete')}>{t("Complete")}</button> : null}
+      </div>
+    </article>)
+  }
+  const providerPage = () => {
+    if (providerSection === 'Inventory') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Inventory")}</h2><p>{t("Track stock, reservations and replenishment once inventory services are connected.")}</p></div><span className="pending-tag">{t("Backend integration required")}</span></div>
+        <div className="integration-notice" role="status"><Icon name="alert"/><div><strong>{t("No inventory data available yet.")}</strong><p>{t("The current backend does not provide inventory records or stock APIs. No quantities are stored or simulated in this screen.")}</p></div></div>
+        <div className="inventory-toolbar"><label>{t("Search resources")}<input aria-label={t("Search resources")} disabled placeholder={t("Available after backend integration")}/></label><label>{t("Category")}<select aria-label={t("Filter inventory by category")} disabled defaultValue=""><option value="">{t("All categories")}</option>{['Food', 'Drinking water', 'Clothing', 'Hygiene kits', 'Medicines', 'Medical supplies', 'Emergency supplies', 'Transport / distribution support'].map(category => <option key={category}>{t(category)}</option>)}</select></label><button className="primary" type="button" disabled>{t("Add resource")}</button></div>
+        <div className="table-scroll"><table className="workspace-table"><thead><tr>{['Resource', 'Category', 'Unit', 'Available quantity', 'Reserved quantity', 'Allocated quantity', 'Consumed quantity', 'Low-stock threshold', 'Last updated', 'Stock status', 'Actions'].map(label => <th key={label}>{t(label)}</th>)}</tr></thead><tbody><tr><td colSpan={11} className="table-empty">{t("Inventory records will appear here when the backend integration is available.")}</td></tr></tbody></table></div>
+        <section className="surface inventory-ai-panel"><div className="section-heading"><div><h3>{t("Inventory AI assistance")}</h3><p>{t("Analysis has not run; this feature is not connected.")}</p></div><button className="outline-button" type="button" disabled>{t("Run analysis")}</button></div><div className="integration-card-grid">{['Low-stock risks', 'Possible replenishment needs', 'Recent consumption summary', 'Analysis timestamp'].map(label => <article className="integration-card" key={label}><h4>{t(label)}</h4><p>{t("Unavailable until inventory and AI backend support is connected.")}</p></article>)}</div></section>
+      </section>
+    }
+    if (providerSection === 'Matching & Allocation') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Matching & Allocation")}</h2><p>{t("Review possible resource matches and coordinate approvals after the required backend is available.")}</p></div><span className="pending-tag">{t("Backend integration required")}</span></div>
+        <div className="integration-notice" role="status"><Icon name="alert"/><div><strong>{t("Matching and allocation backend integration required.")}</strong><p>{t("There are no matching, allocation or inventory APIs. This screen does not calculate suggestions or create allocations.")}</p></div></div>
+        <div className="integration-card-grid">{['Unmatched requests', 'Suggested providers / resources', 'Distance / location', 'Available quantity', 'Requested quantity', 'Suggested allocation quantity', 'Coordinator approval', 'Allocation status', 'Remaining quantity', 'Allocation history'].map(label => <article className="integration-card" key={label}><h3>{t(label)}</h3><p>{t("Not available from the current backend.")}</p></article>)}</div>
+      </section>
+    }
+    if (providerSection === 'Incoming Requests') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Provider operations")}</span><h2 id="provider-page-title">{t("Incoming Requests")}</h2><p>{t("Request details below reflect fields supplied by the existing API. Unsupported fields are marked unavailable.")}</p></div></div>
+        <div className="request-filters data-filters">
+          <label><span>{t("Search requests")}</span><input aria-label={t("Search incoming requests")} value={requestSearch} onChange={event => setRequestSearch(event.target.value)}/></label>
+          <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status}>{t(status)}</option>)}</select></label>
+          <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
+        </div>
+        <div className="provider-request-list">{renderProviderRequests(filteredIncomingRequests)}</div>
+      </section>
+    }
+    if (providerSection === 'SOS Queue') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Safety operations")}</span><h2 id="provider-page-title">{t("SOS Queue")}</h2><p>{t("SOS records are shown according to the existing verified-provider claim permissions.")}</p></div><button className="outline-button" onClick={() => open('sos-queue')}>{t("Open SOS queue")}</button></div>
+        <div className="integration-notice" role="status"><Icon name="shield"/><div><strong>{t("Caller details remain private until a verified NGO claims the request.")}</strong><p>{t("Use the existing secure claim flow to view any additional details authorized by the backend.")}</p></div></div>
+        <div className="provider-request-list">{renderProviderRequests(requests.filter(request => request.sos))}</div>
+      </section>
+    }
+    if (providerSection === 'Reports') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Provider operations")}</span><h2 id="provider-page-title">{t("Reports")}</h2></div></div><div className="integration-notice"><Icon name="alert"/><div><strong>{t("Provider reporting is not available yet.")}</strong><p>{t("The current backend does not expose a provider report-generation endpoint.")}</p></div></div></section>
+    }
+    if (['My Services', 'Medical Support', 'Transport / Distribution'].includes(providerSection)) {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Service Provider")}</span><h2 id="provider-page-title">{t(providerSection)}</h2></div></div><div className="integration-notice"><Icon name="alert"/><div><strong>{t("Backend integration required")}</strong><p>{t("The current backend has no separate Service Provider permission model or these service-management APIs. Existing Host accommodation and request workflows remain available in the dashboard.")}</p><button className="outline-button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div></div></section>
+    }
+    return null
+  }
+  const adminPage = () => {
+    if (adminSection === 'Organisation Verification') {
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Organisation Verification")}</h2><p>{t("Review submitted partner applications and record a manual administrator decision.")}</p></div></div><div className="integration-notice"><Icon name="alert"/><div><strong>{t("AI document verification is not connected.")}</strong><p>{t("No document upload, extraction or identity-provider endpoint is available. The final decision remains a manual administrator review.")}</p></div></div><div className="verification-document-grid">{['Uploaded documents', 'Extracted organisation name', 'Registration number', 'Address comparison', 'Missing-document warnings', 'Inconsistency warnings', 'Verification summary'].map(label => <article className="integration-card" key={label}><h3>{t(label)}</h3><p>{t("Not provided by the current backend.")}</p></article>)}</div>{roleDataState.status !== 'ready' ? renderRoleDataState() : verifications.length ? verifications.map(org => <article className="listing admin-provider-row" key={org.id}><div><span className="pending-tag">{t(org.verification_status || 'Submitted')}</span><h3>{org.name}</h3><p>{t(org.role === 'NGO' ? 'Resource Provider' : 'Service Provider')}{' · '}{org.time}</p></div><div className="button-row"><button className="outline-button" onClick={() => { setSelectedOrg(org.name); setSelectedOrgId(org.id); setVerificationNotes(org.verification_review_notes || ''); setVerificationExpiresAt(localDateTimeInput(org.verification_expires_at || null)); open('verification') }}>{t("View details")}</button><button className="approve-button" onClick={() => decide(org.id, true)}>{t("Approve")}</button><button className="reject-button" onClick={() => decide(org.id, false)}>{t("Reject")}</button></div></article>) : <p className="empty-state">{t("No partner verification records.")}</p>}</section>
+    }
+    if (adminSection === 'Request Intelligence' || adminSection === 'Demand Monitoring') {
+      const analytics = adminAnalytics.status === 'ready' || adminAnalytics.status === 'empty' ? adminAnalytics.data : null
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t(adminSection)}</h2><p>{t("This view uses only aggregate measures exposed by the current analytics API; it does not infer demand or classify requests.")}</p></div><button className="outline-button" disabled={adminAnalytics.status === 'loading'} onClick={loadAdminAnalytics}>{t("Refresh")}</button></div>{adminAnalytics.status === 'error' || adminAnalytics.status === 'unauthorized' ? renderAdminAnalytics() : !analytics ? <p className="empty-state" role="status">{t("Loading platform analytics…")}</p> : <div className="integration-card-grid">{[['Pending requests', analytics.requests.active_by_status.pending], ['Accepted requests', analytics.requests.active_by_status.accepted], ['Unresolved SOS', analytics.sos.unresolved], ['Available shelter beds', analytics.listings.available_shelter_beds], ['Available accommodation rooms', analytics.listings.available_accommodation_rooms]].map(([label, value]) => <article className="integration-card" key={label}><h3>{t(String(label))}</h3><strong className="integration-metric">{formatNumber(Number(value))}</strong></article>)}</div>}<div className="integration-notice"><Icon name="alert"/><div><strong>{t("Request categories, location groups and duplicate analysis are not available.")}</strong><p>{t("The current API does not expose request category or coordinates. Automated intelligence and supply-demand analysis require backend support.")}</p></div></div></section>
+    }
+    if (adminSection === 'Anomaly Detection') {
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Anomaly Detection")}</h2><p>{t("Automated anomaly signals are not generated by the current backend.")}</p></div></div><div className="empty-integration-state"><Icon name="alert" size={28}/><h3>{t("No anomaly detection data available.")}</h3><p>{t("Unusual SOS volume, demand spikes, capacity changes and stale provider availability are not analyzed or stored by the current system.")}</p><span className="pending-tag">{t("Backend integration required")}</span></div></section>
+    }
+    if (adminSection === 'Admin Assistant') {
+      const questions = ['Which areas have the highest demand for food?', 'Show pending SOS requests.', 'Which shelters are nearing capacity?', 'Which NGOs have not updated inventory?', 'Summarise today’s unfulfilled requests.']
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Admin Assistant")}</h2><p>{t("Example questions are illustrative only; they are not sent to an AI or database.")}</p></div></div><div className="integration-notice"><Icon name="alert"/><div><strong>{t("Database assistant integration required.")}</strong><p>{t("There is no assistant endpoint. No question is submitted and no answer is generated.")}</p></div></div><div className="assistant-question-list" aria-label={t("Example questions")}>{questions.map(question => <p className="assistant-question" key={question}>{t(question)}</p>)}</div><label className="assistant-input">{t("Ask a question")}<input disabled aria-label={t("Ask a question")} placeholder={t("Assistant unavailable until backend integration")}/></label><button className="primary" disabled>{t("Send question")}</button></section>
+    }
+    if (adminSection === 'Reports') {
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Reports")}</h2><p>{t("Open listing reports are available for moderation. Analytics report generation is not connected.")}</p></div></div><div className="report-filter-grid"><label>{t("Date range")}<select disabled defaultValue="daily"><option value="daily">{t("Daily")}</option><option value="weekly">{t("Weekly")}</option><option value="custom">{t("Custom date range")}</option></select></label><label>{t("Report type")}<select disabled defaultValue=""><option value="">{t("Select report type")}</option>{['Requests', 'SOS', 'Inventory', 'Allocation', 'Unresolved demand', 'Supply-demand gaps'].map(type => <option key={type}>{t(type)}</option>)}</select></label><label>{t("Start date")}<input type="date" disabled aria-label={t("Start date")}/></label><label>{t("End date")}<input type="date" disabled aria-label={t("End date")}/></label></div><div className="button-row report-actions"><button disabled className="primary">{t("Generate report")}</button><button disabled className="outline-button">{t("Download report")}</button><button disabled className="outline-button">{t("View summary")}</button></div><div className="integration-notice"><Icon name="alert"/><div><strong>{t("Report generation requires backend integration.")}</strong><p>{t("No inventory, allocation, or custom report-generation API exists. Existing open listing reports remain available in the moderation dashboard.")}</p></div></div>{adminReports.length ? adminReports.map(report => <article className="listing admin-provider-row" key={report.id}><div><span className="pending-tag">{t("Open report")}</span><h3>{t(report.listing_type)} {' '}{t("#")}{report.listing_id}</h3><p>{report.reason} {' '}{t("·")}{' '}{formatDate(report.created_at, true)}</p></div><div className="button-row"><button className="approve-button" onClick={() => decideReport(report.id, 'block')}>{t("Block listing")}</button><button className="outline-button" onClick={() => decideReport(report.id, 'dismiss')}>{t("Dismiss")}</button></div></article>) : <p className="empty-state">{t("No open reports.")}</p>}</section>
+    }
+    if (adminSection === 'Audit Log') {
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Audit Log")}</h2><p>{t("Recorded administrative actions from the existing audit API.")}</p></div></div>{roleDataState.status !== 'ready' ? renderRoleDataState() : auditEntries.length ? auditEntries.map((entry, index) => <article className="listing" key={`${entry.action}-${entry.target_id}-${index}`}><strong>{entry.action}</strong><p>{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p><small>{formatDate(entry.created_at, true)}</small></article>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</section>
+    }
+    return null
+  }
+  const handleAdminTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const currentIndex = tabs.findIndex(tab => tab === document.activeElement)
+    if (currentIndex < 0 || !tabs.length) return
+    event.preventDefault()
+    const offset = event.key === 'ArrowRight' ? 1 : -1
+    const next = tabs[(currentIndex + offset + tabs.length) % tabs.length]
+    next?.focus()
+    next?.click()
+  }
 
   return <div className="app-shell">
     <header className="view-header">{view !== 'home' && <nav className="view-navigation" aria-label={t("WarBridge pages")}>{views.map(item => <button key={item.id} aria-pressed={view === item.id} className={view === item.id ? 'current-view' : ''} onClick={() => navigateView(item.id)}>{t(item.label)}</button>)}</nav>}<label className="language-picker"><span className="sr-only">{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={event => setLanguage(event.target.value as typeof language)}>{availableLanguages.map(code => <option key={code} value={code}>{t(code === 'en' ? 'English' : code === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</option>)}</select></label><span className="preview-label"><span className="live-dot"/> {' '}{t("WarBridge")}</span></header>
@@ -1029,7 +1212,7 @@ export default function App() {
           <a href="#how-it-works">{t("How it works")}</a>
           <a href="#capabilities">{t("Capabilities")}</a>
           <a href="#who-we-serve">{t("Who we serve")}</a>
-          <button onClick={() => open('accommodations')}>{t("Host stays")}</button>
+          <button onClick={() => open('accommodations')}>{t("Accommodations")}</button>
           <button onClick={() => open('services')}>{t("Services")}</button>
           <button onClick={() => open('alerts')}>{t("Alerts")}</button>
           <button onClick={() => open('about')}>{t("About")}</button>
@@ -1095,7 +1278,7 @@ export default function App() {
         </div>
         <div className="process-grid">
           <article className="process-step"><span className="process-number">{'01'}</span><span className="process-icon"><Icon name="search" size={22}/></span><h3>{t("Find support")}</h3><p>{t("Browse public shelters, host stays, services and community alerts. Sign in to submit a support request.")}</p><button className="section-link" onClick={() => open('shelters')}>{t("Explore resources")}<Icon name="arrow" size={15}/></button></article>
-          <article className="process-step"><span className="process-number">{'02'}</span><span className="process-icon"><Icon name="people" size={22}/></span><h3>{t("Connect with partners")}</h3><p>{t("Resource providers apply through the existing NGO role, while accommodation hosts use the Host role. An administrator reviews partner accounts before partner actions are enabled.")}</p><button className="section-link" onClick={() => openAuth('NGO', 'register')}>{t("Register as an NGO")}<Icon name="arrow" size={15}/></button></article>
+          <article className="process-step"><span className="process-number">{'02'}</span><span className="process-icon"><Icon name="people" size={22}/></span><h3>{t("Connect with partners")}</h3><p>{t("Resource providers apply through the existing Resource Provider account type, while accommodation operators use the existing Service Provider account type. An administrator reviews partner accounts before partner actions are enabled.")}</p><button className="section-link" onClick={() => openAuth('NGO', 'register')}>{t("Register as a resource provider")}<Icon name="arrow" size={15}/></button></article>
           <article className="process-step"><span className="process-number">{'03'}</span><span className="process-icon"><Icon name="shield" size={22}/></span><h3>{t("Coordinate with care")}</h3><p>{t("Partners review requests and make decisions. Sensitive contact and location details are handled through the platform's access rules.")}</p><button className="section-link" onClick={() => open('about')}>{t("Our approach")}<Icon name="arrow" size={15}/></button></article>
         </div>
       </section>
@@ -1146,8 +1329,8 @@ export default function App() {
         </div>
         <div className="audience-grid">
           <article className="audience-card"><Icon name="user" size={22}/><h3>{t("Civilians")}</h3><p>{t("Browse available resources, request support and keep track of your requests.")}</p><button onClick={() => openAuth('DISPLACED', 'register')}>{t("Register for support")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("Resource Providers")}</h3><p>{t("NGOs and humanitarian organizations can publish supported shelters, services and alerts, and coordinate requests. Dedicated supplies inventory and allocation tools are not currently available.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register as an NGO")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="medical" size={22}/><h3>{t("Service Providers")}</h3><p>{t("Hospitals, shelters, medical centres and relief-centre operators are the intended group. Service and shelter listings currently use the NGO role; accommodation uses Host. There is no separate Service Provider registration role.")}</p><button onClick={() => open('services')}>{t("Explore published services")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('NGO', 'register')}>{t("Register through the NGO role")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('HOST', 'register')}>{t("Register as an accommodation host")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("Resource Providers")}</h3><p>{t("NGOs and humanitarian organizations can publish supported shelters, services and alerts, and coordinate requests. Dedicated supplies inventory and allocation tools are not currently available.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register as a resource provider")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="medical" size={22}/><h3>{t("Service Providers")}</h3><p>{t("Hospitals, shelters, medical centres and relief-centre operators are the intended group. Service and shelter listings currently use the Resource Provider account type; accommodation uses Service Provider. A separate service-provider permission model is not implemented.")}</p><button onClick={() => open('services')}>{t("Explore published services")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('NGO', 'register')}>{t("Register through the Resource Provider account")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('HOST', 'register')}>{t("Register as an accommodation provider")}<Icon name="arrow" size={14}/></button></article>
           <article className="audience-card"><Icon name="shield" size={22}/><h3>{t("Administrators")}</h3><p>{t("Review partner applications and listings, and oversee platform reports and SOS requests.")}</p><button onClick={() => openAuth('ADMIN', 'signin')}>{t("Administrator sign in")}<Icon name="arrow" size={14}/></button></article>
         </div>
       </section>
@@ -1174,7 +1357,7 @@ export default function App() {
       </footer>
     </div>
 
-    <section className="panel dashboard green" hidden={view !== 'displaced'} aria-label={t("Displaced user dashboard")}>
+    <section className="panel dashboard green" hidden={view !== 'displaced'} aria-label={t("Civilian dashboard")}>
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
       <Sidebar role="user" items={[['home', 'Dashboard'], ['requests', 'My Requests'], ['phone', 'Safety Helplines'], ['star', 'Ratings'], ['report', 'Reports'], ['settings', 'Settings']]}/>
       <div className="dashboard-main user-main">
@@ -1186,16 +1369,16 @@ export default function App() {
       </div>
     </section>
 
-    <section className="panel dashboard red" hidden={view !== 'ngo' && view !== 'host'} aria-label={authUser?.role === 'HOST' ? 'Host dashboard' : 'NGO dashboard'}>
+    <section className="panel dashboard red" hidden={view !== 'ngo' && view !== 'host'} aria-label={authUser?.role === 'HOST' ? t("Service Provider dashboard") : t("Resource Provider dashboard")}>
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
-      <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? [['home', 'Dashboard'], ['requests', 'Help Requests'], ['home', 'Accommodations'], ['settings', 'Settings']] : [['home', 'Dashboard'], ['home', 'Help Requests'], ['alert', 'SOS Queue'], ['bed', 'Shelters'], ['medical', 'Services'], ['megaphone', 'Alerts'], ['report', 'Reports'], ['settings', 'Settings']]}/>
-      <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{authUser?.role === 'HOST' ? t("Host Dashboard") : t("NGO Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p></div></div>
-        <div className="stats-grid ngo-stats"><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
-        <div className="surface inventory-status">
+      <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? serviceProviderNavigation : resourceProviderNavigation}/>
+      <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div>            <div className="welcome" hidden={providerSection !== 'Dashboard'}><div><h2>{authUser?.role === 'HOST' ? t("Service Provider Hub") : t("Resource Provider Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p>{authUser?.role === 'HOST' && <p className="provider-type-note">{t("Provider type")}{t(":")} {' '}{t(serviceProviderType)} {' '}{t("·")}{' '}{t("This selection is not saved by the backend.")}</p>}</div></div>
+      <div className="stats-grid ngo-stats" hidden={providerSection !== 'Dashboard'}><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
+      <div className="surface inventory-status" hidden={providerSection !== 'Dashboard'}>
           <h3>{t("Inventory management is not yet connected.")}</h3>
           <p>{t("Bed and room figures are listing capacity only. Physical supplies and resource allocations are not tracked here.")}</p>
         </div>
-        <div className="ngo-middle" ref={partnerWorkspaceRef} tabIndex={-1} role="region" aria-label={t("Partner management workspace")}><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Help Requests")}</h3><button className="text-link" onClick={() => open('requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-filters data-filters">
+        <div className="ngo-middle" ref={partnerWorkspaceRef} tabIndex={-1} role="region" aria-label={t("Partner management workspace")} hidden={providerSection !== 'Dashboard'}><div className="surface incoming"><div className="section-heading"><h3>{t("Incoming Requests")}</h3><button className="text-link" onClick={() => setProviderSection('Incoming Requests')}>{t("View all")}{' '}<Icon name="arrow" size={12}/></button></div><div className="request-filters data-filters">
           <label><span>{t("Search requests")}</span><input aria-label={t("Search incoming requests")} value={requestSearch} onChange={event => setRequestSearch(event.target.value)}/></label>
           <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
           <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category} value={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
@@ -1248,33 +1431,38 @@ export default function App() {
             <div className="button-row"><button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Save changes")}</button><button className="outline-button" type="button" onClick={() => changeListingStatus(listing)} disabled={!authUser?.verified}>{listing.closed ? t("Reopen listing") : t("Close listing")}</button></div>
           </form>)}
         </div>
-        <div className="impact-banner ngo-banner"><div className="banner-art"><Icon name="people" size={64}/></div><div><h3>{t("Be the bridge in someone’s journey.")}</h3><p>{t("Your support makes a difference.")}</p></div><button className="outline-button" onClick={() => open('about')}>{t("Learn More")}{' '}<Icon name="arrow" size={12}/></button></div>
+        <div className="impact-banner ngo-banner" hidden={providerSection !== 'Dashboard'}><div className="banner-art"><Icon name="people" size={64}/></div><div><h3>{t("Be the bridge in someone’s journey.")}</h3><p>{t("Your support makes a difference.")}</p></div><button className="outline-button" onClick={() => open('about')}>{t("Learn More")}{' '}<Icon name="arrow" size={12}/></button></div>
+        <div hidden={providerSection === 'Dashboard'}>{providerPage()}</div>
       </div>
     </section>
 
     <section className="panel dashboard blue" hidden={view !== 'admin'} aria-label={t("Admin dashboard")}>
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
-      <Sidebar role="admin" active="Verification" items={[['home', 'Dashboard'], ['shield', 'Verification'], ['report', 'Reports'], ['requests', 'Audit Log'], ['settings', 'Settings']]}/>
+      <Sidebar role="admin" items={adminNavigation}/>
       <div className="dashboard-main admin-main"><div className="topbar"><span className="workspace-label">{t("TRUST & SAFETY")}</span><Profile name={authUser?.name || 'Administrator'} initial={(authUser?.name || 'A').slice(0, 1).toUpperCase()}/></div><div className="welcome"><div><h2>{t("Admin Panel")}</h2><p>{t("Verify. Monitor. Ensure Safety.")}</p></div><Icon name="shield" size={85} className="admin-shield"/></div>
-        <div className="admin-middle"><div className="verification-section"><div className="tabs" role="tablist" aria-label={t("Admin lists")}>{['Pending Verifications', 'Pending Listings', 'Reports', 'Blocked Listings', 'Failed Notifications', 'SOS'].map(tab => {
+        <div className="admin-workspace-nav" role="tablist" aria-label={t("Administrator workspace sections")} onKeyDown={handleAdminTabKeyDown}>{adminNavigation.filter(([, section]) => section !== 'Settings').map(([, section], index) => <button key={section} id={`admin-section-tab-${index}`} role="tab" aria-controls={section === 'Dashboard' ? 'admin-dashboard-panel' : 'admin-workspace-panel'} tabIndex={adminSection === section ? 0 : -1} aria-selected={adminSection === section} className={adminSection === section ? 'selected' : ''} onClick={() => navAction(section, 'admin')}>{t(section)}</button>)}</div>
+        <div className="admin-dashboard-content" role="tabpanel" id="admin-dashboard-panel" aria-labelledby="admin-section-tab-0" hidden={adminSection !== 'Dashboard'}>
+        <div className="admin-middle"><div className="verification-section"><div className="tabs" role="tablist" aria-label={t("Admin lists")} onKeyDown={handleAdminTabKeyDown}>{['Pending Verifications', 'Pending Listings', 'Reports', 'Blocked Listings', 'Failed Notifications', 'SOS'].map((tab, index) => {
           const count = tab === 'Pending Verifications' ? verifications.length : tab === 'Pending Listings' ? pendingListings.length : tab === 'Reports' ? adminReports.length : tab === 'Blocked Listings' ? blockedListings.length : tab === 'Failed Notifications' ? failedNotifications.length : adminSos.length
-          return <button key={tab} role="tab" aria-selected={adminTab === tab} onClick={() => { setAdminTab(tab); setAdminSearch(''); setAdminStatusFilter('all') }} className={adminTab === tab ? 'selected' : ''}>{t(tab)} {' '}{t("(")}{count}{t(")")}</button>
-        })}</div><div className="request-filters data-filters">{roleDataState.status === 'ready' && <><label><span>{t("Search records")}</span><input aria-label={t("Search administrator records")} value={adminSearch} onChange={event => setAdminSearch(event.target.value)}/></label>{adminStatusOptions.length > 0 && <label><span>{t("Status")}</span><select aria-label={t("Filter administrator records by status")} value={adminStatusFilter} onChange={event => setAdminStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{adminStatusOptions.map(status => <option key={status} value={status}>{t(status || 'Unknown')}</option>)}</select></label>}</>}</div><div className="surface verification-list">{renderAdminRecords()}</div></div><div className="surface activity"><div className="section-heading"><h3>{t("Recent Activity")}</h3><button className="text-link" onClick={() => open('audit')}>{t("View all")}{' '}<Icon name="arrow" size={11}/></button></div>{auditEntries.length ? auditEntries.slice(0, 5).map((entry, index) => <p className="audit-row" key={`${entry.action}-${entry.target_id}-${index}`}>{entry.action} {' '}{t("·")}{' '}{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</div></div>
+          return <button key={tab} id={`admin-list-tab-${index}`} role="tab" aria-controls="admin-list-panel" tabIndex={adminTab === tab ? 0 : -1} aria-selected={adminTab === tab} onClick={() => { setAdminTab(tab); setAdminSearch(''); setAdminStatusFilter('all') }} className={adminTab === tab ? 'selected' : ''}>{t(tab)} {' '}{t("(")}{count}{t(")")}</button>
+        })}</div><div className="request-filters data-filters">{roleDataState.status === 'ready' && <><label><span>{t("Search records")}</span><input aria-label={t("Search administrator records")} value={adminSearch} onChange={event => setAdminSearch(event.target.value)}/></label>{adminStatusOptions.length > 0 && <label><span>{t("Status")}</span><select aria-label={t("Filter administrator records by status")} value={adminStatusFilter} onChange={event => setAdminStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{adminStatusOptions.map(status => <option key={status} value={status}>{t(status || 'Unknown')}</option>)}</select></label>}</>}</div><div className="surface verification-list" role="tabpanel" id="admin-list-panel" aria-labelledby={`admin-list-tab-${['Pending Verifications', 'Pending Listings', 'Reports', 'Blocked Listings', 'Failed Notifications', 'SOS'].indexOf(adminTab)}`}>{renderAdminRecords()}</div></div><div className="surface activity"><div className="section-heading"><h3>{t("Recent Activity")}</h3><button className="text-link" onClick={() => open('audit')}>{t("View all")}{' '}<Icon name="arrow" size={11}/></button></div>{auditEntries.length ? auditEntries.slice(0, 5).map((entry, index) => <p className="audit-row" key={`${entry.action}-${entry.target_id}-${index}`}>{entry.action} {' '}{t("·")}{' '}{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</div></div>
         <section className="surface analytics-panel" aria-label={t("Platform analytics")}>
           <div className="analytics-heading"><div><h3>{t("Platform Analytics")}</h3><p>{t("Live counts for users, requests, listings, and SOS.")}</p></div><button className="outline-button" disabled={adminAnalytics.status === 'loading'} onClick={loadAdminAnalytics}>{t("Refresh")}</button></div>
           {renderAdminAnalytics()}
         </section>
+        </div>
+        {adminSection !== 'Dashboard' && adminSection !== 'Settings' && <div className="admin-workspace-content" role="tabpanel" id="admin-workspace-panel" aria-labelledby={`admin-section-tab-${adminNavigation.filter(([, section]) => section !== 'Settings').findIndex(([, section]) => section === adminSection)}`}>{adminPage()}</div>}
       </div>
     </section>
 
     {toast && <div className="toast" role="status"><span className="status-check"><Icon name="check" size={13}/></span>{toast}<button aria-label={t("Dismiss notification")} onClick={() => setToast('')}><Icon name="close" size={16}/></button></div>}
     {modal && <div className="modal-backdrop" onClick={() => setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={modalRef} tabIndex={-1} onClick={event => event.stopPropagation()}><button className="modal-close" aria-label={t("Close dialog")} onClick={() => setModal(null)}><Icon name="close" size={21}/></button><div className="modal-brand"><Logo label={t('WarBridge')}/><span>{t("WARBRIDGE")}</span></div>
-      {modal === 'shelters' && <><h2 id="modal-title">{t("Find a safe place.")}</h2><p className="modal-intro">{t("Verified spaces. Real people ready to help.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingShelters.map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified NGO")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
+      {modal === 'shelters' && <><h2 id="modal-title">{t("Find a safe place.")}</h2><p className="modal-intro">{t("Verified spaces. Real people ready to help.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingShelters.map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified Resource Provider")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
         void api.post('/api/requests', { shelter_id: s.id })
           .then(() => { setRequested(items => [...items, s.name]); notify('Help request submitted for review.') })
-          .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a Displaced user before requesting help.'))
+          .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a civilian before requesting help.'))
       }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{publicResourceStatus === 'ready' && matchingShelters.length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
-      {modal === 'accommodations' && <><h2 id="modal-title">{t("Host stays")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a host accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}>{t("Women-only")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingAccommodations.map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified host")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a displaced person before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{publicResourceStatus === 'ready' && matchingAccommodations.length === 0 && <p className="empty-state">{city.trim() ? t("No accommodations found for this location.") : t("No verified host stays are currently available.")} </p>}</div></>}
+      {modal === 'accommodations' && <><h2 id="modal-title">{t("Accommodations")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a Service Provider accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}>{t("Women-only")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingAccommodations.map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified Accommodation Provider")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a civilian before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{publicResourceStatus === 'ready' && matchingAccommodations.length === 0 && <p className="empty-state">{city.trim() ? t("No accommodations found for this location.") : t("No verified accommodations are currently available.")} </p>}</div></>}
       {modal === 'alerts' && <><h2 id="modal-title">{t("Community alerts")}</h2><p className="modal-intro">{t("Current updates published by verified partners.")}</p><div className="listing-list">{publicResourceStatus === 'loading' ? <p className="empty-state" role="status">{t("Loading current alerts…")}</p> : publicResourceStatus === 'error' ? <div className="resource-load-error" role="alert"><p>{t("Could not load current alerts. Check your connection and try again.")}</p><button className="outline-button" onClick={loadPublicResources}>{t("Try again")}</button></div> : alerts.length ? alerts.map(alert => <article className="listing alert-listing" key={alert.id}><span className="alert-circle"><Icon name="megaphone"/></span><div><span className="verified-tag">{alert.type} {' '}{t("·")}{' '}{alert.partner_name}</span><h3>{alert.title}</h3><p>{alert.message}</p><small>{t("Posted {date}", { date: formatDate(alert.created_at, true) })}{' '}{'·'}{' '}{alert.expires_at ? t('Expires {date}', { date: formatDate(alert.expires_at, true) }) : t("No expiry set")}</small></div></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
         {authUser?.role === 'NGO' && <><h3>{t("Your alerts")}</h3>{managedAlerts.length ? managedAlerts.map(alert => <form className="listing" key={alert.id} onSubmit={event => updateAlert(event, alert)}>
           <span className={alert.archived ? 'pending-tag' : 'verified-tag'}>{alert.archived ? t("Archived") : t(alert.type)}</span>
@@ -1311,20 +1499,21 @@ export default function App() {
         </div>
       </>}
       {modal === 'signin' && <>
-        <h2 id="modal-title">{authMode === 'signin' ? t("Sign in to WarBridge") : `Register ${authRole === 'DISPLACED' ? 'as a displaced person' : authRole === 'HOST' ? 'as a host' : 'your NGO'}`}</h2>
+        <h2 id="modal-title">{authMode === 'signin' ? t("Sign in to WarBridge") : t(authRole === 'DISPLACED' ? 'Register as a civilian' : authRole === 'HOST' ? 'Register as a Service Provider' : 'Register as a Resource Provider')}</h2>
         <p className="modal-intro">{authMode === 'signin' ? t("Choose your account type and sign in with your registered name or email.") : t("Partner accounts require administrator verification before they can publish listings or handle requests.")}</p>
-        {authMode === 'signin' ? <div className="tabs auth-tabs" role="tablist" aria-label={t("Account type")}>{(['DISPLACED', 'HOST', 'NGO', 'ADMIN'] as AuthRole[]).map(role => <button key={role} type="button" role="tab" aria-selected={authRole === role} className={authRole === role ? 'selected' : ''} onClick={() => { setAuthRole(role); setAuthError('') }}>{role === 'DISPLACED' ? t("Displaced") : role === 'HOST' ? t("Host") : role === 'ADMIN' ? t("Administrator") : t("NGO")}</button>)}</div> : <div className="tabs auth-tabs"><button type="button" className="selected" disabled>{authRole === 'DISPLACED' ? t("Displaced registration") : authRole === 'HOST' ? t("Host registration") : t("NGO registration")}</button></div>}
+        {authMode === 'signin' ? <div className="tabs auth-tabs" role="tablist" aria-label={t("Account type")}>{(['DISPLACED', 'HOST', 'NGO', 'ADMIN'] as AuthRole[]).map(role => <button key={role} type="button" role="tab" aria-selected={authRole === role} className={authRole === role ? 'selected' : ''} onClick={() => { setAuthRole(role); setAuthError('') }}>{role === 'DISPLACED' ? t("Civilian") : role === 'HOST' ? t("Service Provider") : role === 'ADMIN' ? t("Administrator") : t("Resource Provider")}</button>)}</div> : <div className="tabs auth-tabs"><button type="button" className="selected" disabled>{authRole === 'DISPLACED' ? t("Civilian registration") : authRole === 'HOST' ? t("Service Provider registration") : t("Resource Provider registration")}</button></div>}
         <form className="modal-form" onSubmit={authMode === 'signin' ? signIn : registerAccount}>
-          <label>{authRole === 'NGO' ? t("NGO name or email") : authRole === 'HOST' ? t("Host name or email") : authRole === 'ADMIN' ? t("Administrator username or email") : t("Name or email")}<input required autoComplete="username" value={authIdentity} onChange={event => setAuthIdentity(event.target.value)} placeholder={authRole === 'ADMIN' ? 'Enter your admin username' : 'Enter your registered name'}/></label>
+          <label>{authRole === 'NGO' ? t("Resource Provider name or email") : authRole === 'HOST' ? t("Service Provider name or email") : authRole === 'ADMIN' ? t("Administrator username or email") : t("Name or email")}<input required autoComplete="username" value={authIdentity} onChange={event => setAuthIdentity(event.target.value)} placeholder={authRole === 'ADMIN' ? 'Enter your admin username' : 'Enter your registered name'}/></label>
           {authMode === 'register' && <label>{t("Contact email")}<input required type="email" autoComplete="email" value={authEmail} onChange={event => setAuthEmail(event.target.value)} placeholder={t("name@example.org")}/></label>}
           {authMode === 'register' && authRole === 'DISPLACED' && <label>{t("Gender")}{' '}<span>{t("(optional; used only for eligibility filters)")}</span><select value={authGender} onChange={event => setAuthGender(event.target.value)}><option value="">{t("Prefer not to say")}</option><option value="female">{t("Female")}</option><option value="male">{t("Male")}</option><option value="other">{t("Another identity")}</option></select></label>}
+          {authMode === 'register' && authRole === 'HOST' && <><label>{t("Service Provider type")}<select aria-label={t("Service Provider type")} value={serviceProviderType} onChange={event => setServiceProviderType(event.target.value as (typeof serviceProviderTypes)[number])}>{serviceProviderTypes.map(type => <option key={type} value={type}>{t(type)}</option>)}</select></label><p className="field-hint">{t("Provider type selection is for this interface only and is not saved or sent to the backend.")}</p></>}
           <div className="password-field"><label htmlFor="auth-password">{t("Password")}</label><div className="password-control"><input id="auth-password" required minLength={authMode === 'register' ? 12 : undefined} maxLength={128} type={showAuthPassword ? 'text' : 'password'} autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={authPassword} onChange={event => setAuthPassword(event.target.value)} placeholder={authMode === 'register' ? t('12 to 128 characters') : t('Enter your password')}/><button type="button" className="password-toggle" aria-label={t(showAuthPassword ? 'Hide password' : 'Show password')} aria-pressed={showAuthPassword} onClick={() => setShowAuthPassword(value => !value)}>{t(showAuthPassword ? 'Hide' : 'Show')}</button></div>{authMode === 'register' && <small className="field-hint">{t("Use 12 to 128 characters, matching the account security requirements.")}</small>}</div>
-          {authMode === 'register' && authRole !== 'DISPLACED' && <p className="privacy-note">{t("The current backend accepts the organization or host name, email and password only. Document uploads and a separate service-provider role are not supported.")}</p>}
+          {authMode === 'register' && authRole !== 'DISPLACED' && <p className="privacy-note">{t("The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST. Document uploads, provider type persistence and a separate Service Provider permission model are not supported.")}</p>}
           {authError && <p className="form-error" role="alert">{authError}</p>}
           <button className="primary purple-button" type="submit" disabled={authBusy}>{authBusy ? t("Please wait…") : authMode === 'signin' ? t("Sign in") : t("Create account")} <Icon name="arrow" size={16}/></button>
         </form>
         {authRole !== 'ADMIN' && <button className="text-link" onClick={() => { setAuthMode(authMode === 'signin' ? 'register' : 'signin'); setAuthError('') }}>{authMode === 'signin' ? t("Create an account") : t("Already registered? Sign in")}</button>}
-        {authMode === 'signin' && <button className="text-link" onClick={() => { setAuthRole('DISPLACED'); setAuthError('') }}>{t("Continue as a displaced person")}</button>}
+        {authMode === 'signin' && <button className="text-link" onClick={() => { setAuthRole('DISPLACED'); setAuthError('') }}>{t("Continue as a civilian")}</button>}
       </>}
       {modal === 'ratings' && <><h2 id="modal-title">{t("Share your experience.")}</h2><p className="modal-intro">{t("Rate a shelter or host stay after your help request is marked complete.")}</p>{requests.filter(item => item.status === 'Completed' && item.listing_type && item.listing_id).length ? requests.filter(item => item.status === 'Completed' && item.listing_type && item.listing_id).map(item => {
         const existing = ratings.find(rating => rating.listing_type === item.listing_type && rating.listing_id === item.listing_id)
@@ -1347,9 +1536,11 @@ export default function App() {
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in before submitting a report.'))
       }}><label>{t("Listing type")}<select name="listing_type"><option value="shelter">{t("Shelter")}</option><option value="accommodation">{t("Accommodation")}</option><option value="service">{t("Service")}</option></select></label><label>{t("Listing ID")}<input required name="listing_id" type="number" min="1" step="1" placeholder={t("ID shown on the listing")}/></label><label>{t("What happened?")}<textarea required name="reason" minLength={5} placeholder={t("Describe your concern (at least 5 characters)")}/></label><button className="primary" type="submit">{t("Submit report")}{' '}<Icon name="arrow" size={16}/></button></form></>}
       {modal === 'audit' && <><h2 id="modal-title">{t("Trust & safety activity")}</h2><p className="modal-intro">{t("Administrative actions are recorded in the audit history.")}</p>{auditEntries.length ? auditEntries.map((entry, index) => <article className="listing" key={`${entry.action}-${entry.target_id}-${index}`}><strong>{entry.action}</strong><p>{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p><small>{formatDate(entry.created_at, true)}</small></article>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</>}
-      {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through human-led support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t(language === 'en' ? 'English' : language === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${authUser.role}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
+      {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through human-led support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t(language === 'en' ? 'English' : language === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${t(displayRoleName(authUser.role))}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
         void api.post('/api/auth/logout').then(() => api.resetCsrf()).then(() => {
           setAuthUser(null)
+          setProviderSection('Dashboard')
+          setAdminSection('Dashboard')
           setView('home')
           setModal(null)
           notify('You have signed out.')
