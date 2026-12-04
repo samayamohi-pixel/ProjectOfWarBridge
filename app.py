@@ -1570,8 +1570,184 @@ def update_sos(user, request_id, action):
         outcome=status.lower(),
     )
     return jsonify({"ok": True, "status": status})
+@app.post("/api/resource-requests")
+@role_required("DISPLACED")
+def create_resource_request(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+
+    data = request.get_json(silent=True) or {}
+
+    category = str(data.get("category", "")).strip().lower()
+    resource_name = str(data.get("resource_name", "")).strip()
+    unit = str(data.get("unit", "")).strip()
+    city = str(data.get("city", "")).strip()
+    area = str(data.get("area", "")).strip()
+    urgency = str(data.get("urgency", "medium")).strip().lower()
+    description = str(data.get("description", "")).strip()
+
+    try:
+        quantity = float(data.get("quantity"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Quantity must be a number"}), 400
+
+    allowed_categories = {
+        "food",
+        "drinking_water",
+        "clothing",
+        "hygiene_kit",
+        "medicine",
+        "emergency_supply",
+        "transport",
+        "other",
+    }
+
+    allowed_urgencies = {"low", "medium", "high", "critical"}
+
+    if category not in allowed_categories:
+        return jsonify({"error": "Invalid resource category"}), 400
+
+    if not resource_name or not unit or not city or not description:
+        return jsonify({"error": "Resource, unit, city, and description are required"}), 400
+
+    if quantity <= 0:
+        return jsonify({"error": "Quantity must be greater than zero"}), 400
+
+    if urgency not in allowed_urgencies:
+        return jsonify({"error": "Invalid urgency"}), 400
+
+    now = utcnow()
+    db = get_db()
+
+    duplicate = db.execute(
+        """SELECT id FROM resource_requests
+           WHERE requester_id=?
+             AND category=?
+             AND resource_name=?
+             AND city=?
+             AND status IN ('Pending','Under Review','Matched','Partially Fulfilled')
+           LIMIT 1""",
+        (user["id"], category, resource_name, city),
+    ).fetchone()
+
+    if duplicate:
+        return jsonify({
+            "error": "A similar active resource request already exists",
+            "duplicate_request_id": duplicate["id"],
+        }), 409
+
+    inserted = db.execute(
+        """INSERT INTO resource_requests
+           (requester_id, category, resource_name, quantity, unit,
+            city, area, urgency, description, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?)""",
+        (
+            user["id"],
+            category,
+            resource_name,
+            quantity,
+            unit,
+            city,
+            area,
+            urgency,
+            description[:2000],
+            now,
+            now,
+        ),
+    )
+
+    request_id = inserted.lastrowid
+    audit_and_commit(
+        db,
+        user["id"],
+        "resource_request_created",
+        "resource_request",
+        request_id,
+    )
+
+    return jsonify({
+        "request": {
+            "id": request_id,
+            "status": "Pending",
+        }
+    }), 201
 
 
+@app.get("/api/resource-requests/mine")
+@role_required("DISPLACED")
+def get_my_resource_requests(user):
+    rows = get_db().execute(
+        """SELECT r.*, a.id AS analysis_id,
+                  a.extracted_category,
+                  a.extracted_resource_name,
+                  a.extracted_quantity,
+                  a.extracted_unit,
+                  a.extracted_city,
+                  a.extracted_area,
+                  a.extracted_urgency,
+                  a.confidence,
+                  a.duplicate_candidate,
+                  a.duplicate_reason,
+                  a.analysis_status
+           FROM resource_requests r
+           LEFT JOIN request_analysis a
+             ON a.id = (
+                SELECT MAX(a2.id)
+                FROM request_analysis a2
+                WHERE a2.resource_request_id = r.id
+             )
+           WHERE r.requester_id=?
+           ORDER BY r.created_at DESC""",
+        (user["id"],),
+    ).fetchall()
+
+    return jsonify({
+        "requests": [dict(row) for row in rows]
+    })
+
+
+@app.get("/api/provider/resource-requests")
+@role_required("NGO")
+def get_provider_resource_requests(user):
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+
+    rows = get_db().execute(
+        """SELECT r.*, a.id AS analysis_id,
+                  a.extracted_category,
+                  a.extracted_resource_name,
+                  a.extracted_quantity,
+                  a.extracted_unit,
+                  a.extracted_city,
+                  a.extracted_area,
+                  a.extracted_urgency,
+                  a.confidence,
+                  a.duplicate_candidate,
+                  a.duplicate_reason,
+                  a.analysis_status
+           FROM resource_requests r
+           LEFT JOIN request_analysis a
+             ON a.id = (
+                SELECT MAX(a2.id)
+                FROM request_analysis a2
+                WHERE a2.resource_request_id = r.id
+             )
+           WHERE r.status IN ('Pending','Under Review','Matched','Partially Fulfilled')
+           ORDER BY
+             CASE r.urgency
+                 WHEN 'critical' THEN 1
+                 WHEN 'high' THEN 2
+                 WHEN 'medium' THEN 3
+                 ELSE 4
+             END,
+             r.created_at ASC""",
+    ).fetchall()
+
+    return jsonify({
+        "requests": [dict(row) for row in rows]
+    })
+    
 @app.post("/api/requests")
 @role_required("DISPLACED")
 def create_request(user):
