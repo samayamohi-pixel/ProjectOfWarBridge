@@ -7,6 +7,7 @@ import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from ai_service import analyze_resource_request
 from urllib.parse import urlsplit
 
 from flask import Flask, Response, g, has_request_context, jsonify, request, session
@@ -1747,7 +1748,105 @@ def get_provider_resource_requests(user):
     return jsonify({
         "requests": [dict(row) for row in rows]
     })
-    
+@app.post("/api/provider/resource-requests/<int:request_id>/analyze")
+@role_required("NGO")
+def analyze_provider_resource_request(user, request_id):
+    denied = require_csrf()
+    if denied:
+        return denied
+
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+
+    db = get_db()
+
+    resource_request = db.execute(
+        """SELECT *
+           FROM resource_requests
+           WHERE id=?
+             AND status IN ('Pending','Under Review','Matched','Partially Fulfilled')""",
+        (request_id,),
+    ).fetchone()
+
+    if not resource_request:
+        return jsonify({"error": "Resource request not found"}), 404
+
+    request_text = " ".join(
+        value for value in [
+            resource_request["category"],
+            resource_request["resource_name"],
+            resource_request["unit"],
+            resource_request["city"],
+            resource_request["area"],
+            resource_request["urgency"],
+            resource_request["description"],
+        ]
+        if value
+    )
+
+    try:
+        analysis = analyze_resource_request(request_text)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except Exception:
+        app.logger.exception("Resource request AI analysis failed")
+        return jsonify({"error": "AI analysis is temporarily unavailable"}), 503
+
+    now = utcnow()
+    model_name = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+    inserted = db.execute(
+        """INSERT INTO request_analysis
+           (resource_request_id,
+            extracted_category,
+            extracted_resource_name,
+            extracted_quantity,
+            extracted_unit,
+            extracted_city,
+            extracted_area,
+            extracted_urgency,
+            confidence,
+            duplicate_candidate,
+            duplicate_reason,
+            model_name,
+            analysis_status,
+            created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Completed', ?)""",
+        (
+            request_id,
+            analysis.get("category"),
+            analysis.get("resource_name"),
+            analysis.get("quantity"),
+            analysis.get("unit"),
+            analysis.get("city"),
+            analysis.get("area"),
+            analysis.get("urgency"),
+            analysis.get("confidence", 0),
+            int(bool(analysis.get("duplicate_candidate"))),
+            analysis.get("duplicate_reason"),
+            model_name,
+            now,
+        ),
+    )
+
+    audit_and_commit(
+        db,
+        user["id"],
+        "resource_request_ai_analyzed",
+        "resource_request",
+        request_id,
+    )
+
+    return jsonify({
+        "analysis": {
+            "id": inserted.lastrowid,
+            "resource_request_id": request_id,
+            **analysis,
+            "analysis_status": "Completed",
+            "model_name": model_name,
+            "created_at": now,
+        }
+    }), 201
 @app.post("/api/requests")
 @role_required("DISPLACED")
 def create_request(user):
