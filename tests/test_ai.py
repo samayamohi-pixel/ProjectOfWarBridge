@@ -412,7 +412,7 @@ class WarBridgeAiIntegrationTests(unittest.TestCase):
         self.authenticate(ngo_id)
         partner_seed = self.client.post("/api/ai/sample-data", headers=self.csrf, json={})
         self.assertEqual(partner_seed.status_code, 200)
-        self.assertEqual(partner_seed.get_json()["added_inventory"], 6)
+        self.assertEqual(partner_seed.get_json()["added_inventory"], 60)
 
         # Idempotent for partner if inventory already exists
         partner_seed_again = self.client.post("/api/ai/sample-data", headers=self.csrf, json={})

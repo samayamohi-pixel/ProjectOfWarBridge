@@ -295,105 +295,80 @@ def security_headers(response):
     return response
 
 
-def _seed_provider_inventory_samples(db, provider_id):
+def _seed_provider_inventory_samples(db, provider_id, target_count=60):
     existing = db.execute(
         "SELECT COUNT(*) AS c FROM inventory_items WHERE provider_id=?",
         (provider_id,),
     ).fetchone()["c"]
-    if existing > 0:
+    needed = max(0, target_count - existing)
+    if needed == 0:
         return 0
     base_dt = datetime.now(timezone.utc)
     now_iso = base_dt.isoformat()
-    sample_items = (
-        (
-            "Drinking Water Bottles (1L)",
-            "Drinking water",
-            "liters",
-            18,
-            40,
-            12,
-            30,
-            "Jaipur",
-            "Malviya Nagar",
-            [("restock", 60, "Initial camp supply", 6), ("consume", 12, "Morning water distribution", 4), ("consume", 10, "Family block refill", 2), ("consume", 8, "Clinic hydration reserve", 1)],
-        ),
-        (
-            "Emergency Dry Ration Packs",
-            "Food",
-            "packs",
-            32,
-            35,
-            10,
-            24,
-            "Delhi",
-            "Lajpat Nagar",
-            [("restock", 66, "Central warehouse dispatch", 6), ("consume", 14, "Evening meal packs", 3), ("consume", 10, "Transit shelter distribution", 1)],
-        ),
-        (
-            "Trauma & First-Aid Kits",
-            "Medical supplies",
-            "kits",
-            7,
-            15,
-            2,
-            11,
-            "Bengaluru",
-            "Jayanagar",
-            [("restock", 20, "Medical reserve intake", 5), ("consume", 6, "Mobile clinic restock", 4), ("consume", 5, "Emergency triage kits used", 1)],
-        ),
-        (
-            "Oral Rehydration Salts (ORS)",
-            "Medicines",
-            "packets",
-            22,
-            25,
-            0,
-            12,
-            "Hyderabad",
-            "Madhapur",
-            [("restock", 34, "Pharmacy intake", 5), ("consume", 6, "Clinic outpatient issue", 3), ("consume", 6, "Pediatric camp distribution", 1)],
-        ),
-        (
-            "Thermal Blankets & Mats",
-            "Clothing",
-            "units",
-            95,
-            20,
-            0,
-            15,
-            "Chennai",
-            "Velachery",
-            [("restock", 110, "Seasonal stockpile", 5), ("consume", 15, "Night shelter intake", 2)],
-        ),
-        (
-            "Solar Lanterns & Power Packs",
-            "Emergency supplies",
-            "units",
-            5,
-            12,
-            0,
-            9,
-            "Delhi",
-            "Dwarka",
-            [("restock", 14, "Outage readiness intake", 5), ("consume", 5, "Shelter corridor lighting", 3), ("consume", 4, "Medical tent backup", 1)],
-        ),
+    locations = (
+        ("Jaipur", "Malviya Nagar"),
+        ("Delhi", "Lajpat Nagar"),
+        ("Bengaluru", "Jayanagar"),
+        ("Hyderabad", "Madhapur"),
+        ("Chennai", "Velachery"),
+        ("Mumbai", "Dadar"),
+        ("Pune", "Shivajinagar"),
+        ("Kolkata", "Salt Lake"),
+        ("Delhi", "Dwarka"),
+        ("Jaipur", "Vaishali Nagar"),
+    )
+    catalog = (
+        ("Drinking Water Bottles (1L)", "Drinking water", "liters", 18, 40, 12, 30),
+        ("Emergency Dry Ration Packs", "Food", "packs", 32, 35, 10, 24),
+        ("Trauma & First-Aid Kits", "Medical supplies", "kits", 7, 15, 2, 11),
+        ("Oral Rehydration Salts (ORS)", "Medicines", "packets", 22, 25, 0, 12),
+        ("Thermal Blankets & Mats", "Clothing", "units", 95, 20, 0, 15),
+        ("Solar Lanterns & Power Packs", "Emergency supplies", "units", 5, 12, 0, 9),
+        ("Family Hygiene Relief Kits", "Hygiene kits", "kits", 14, 25, 4, 16),
+        ("Ambulance & Shuttle Fuel Vouchers", "Transport / distribution support", "units", 9, 18, 2, 10),
+        ("Purified Water Jerrycans (20L)", "Drinking water", "units", 11, 20, 3, 14),
+        ("Ready-to-Eat High Protein Meals", "Food", "packs", 120, 30, 5, 22),
+        ("Antibiotic & Antiseptic Courses", "Medicines", "kits", 16, 30, 4, 18),
+        ("Sterile Bandages & Oxygen Canisters", "Medical supplies", "kits", 8, 16, 2, 9),
     )
     added = 0
-    for name, category, unit, available, threshold, allocated, consumed, city, area, movements in sample_items:
+    for idx in range(existing, existing + needed):
+        base_name, category, unit, avail_base, threshold, allocated, consumed = catalog[idx % len(catalog)]
+        city, area = locations[idx % len(locations)]
+        batch_num = idx // len(catalog) + 1
+        name = base_name if batch_num == 1 else f"{base_name} #{batch_num} ({city})"
+        available = max(2, avail_base + ((idx * 3) % 15) - 5)
         cur = db.execute(
             """INSERT INTO inventory_items(
                    provider_id,name,category,unit,available_quantity,reserved_quantity,
                    allocated_quantity,consumed_quantity,low_stock_threshold,city,area,updated_at,created_at
                ) VALUES(?,?,?,?,?,0,?,?,?,?,?,?,?)""",
-            (provider_id, name, category, unit, available, allocated, consumed, threshold, city, area, now_iso, (base_dt - timedelta(days=6)).isoformat()),
+            (
+                provider_id,
+                name,
+                category,
+                unit,
+                available,
+                allocated,
+                consumed,
+                threshold,
+                city,
+                area,
+                now_iso,
+                (base_dt - timedelta(days=6)).isoformat(),
+            ),
         )
         item_id = cur.lastrowid
-        for mtype, qty, note, days_ago in movements:
-            db.execute(
-                """INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at)
-                   VALUES(?,?,?,?,?,?)""",
-                (item_id, provider_id, mtype, qty, note, (base_dt - timedelta(days=days_ago)).isoformat()),
-            )
+        db.execute(
+            """INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (item_id, provider_id, "restock", available + consumed, f"Warehouse intake ({city})", (base_dt - timedelta(days=5)).isoformat()),
+        )
+        db.execute(
+            """INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (item_id, provider_id, "consume", max(2, consumed // 2), f"Daily distribution ({area})", (base_dt - timedelta(days=(idx % 4) + 1)).isoformat()),
+        )
         added += 1
     return added
 
@@ -402,31 +377,60 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
     base_dt = datetime.now(timezone.utc)
     now_iso = base_dt.isoformat()
     added_inventory = 0
+    target_per_dataset = 60
+    locations = (
+        ("Jaipur", "Malviya Nagar"),
+        ("Delhi", "Lajpat Nagar"),
+        ("Bengaluru", "Jayanagar"),
+        ("Hyderabad", "Madhapur"),
+        ("Chennai", "Velachery"),
+        ("Mumbai", "Dadar"),
+        ("Pune", "Shivajinagar"),
+        ("Kolkata", "Salt Lake"),
+        ("Delhi", "Dwarka"),
+        ("Jaipur", "Vaishali Nagar"),
+    )
 
     partners = db.execute(
-        "SELECT id,name,role,verified FROM users WHERE role IN ('NGO','HOST') ORDER BY verified DESC, id ASC LIMIT 20"
+        "SELECT id,name,role,verified FROM users WHERE role IN ('NGO','HOST') ORDER BY id DESC LIMIT 12"
     ).fetchall()
     if seed_all_partners:
         for partner in partners:
-            added_inventory += _seed_provider_inventory_samples(db, partner["id"])
+            added_inventory += _seed_provider_inventory_samples(db, partner["id"], target_count=target_per_dataset)
     elif partners:
-        added_inventory += _seed_provider_inventory_samples(db, partners[0]["id"])
+        added_inventory += _seed_provider_inventory_samples(db, partners[0]["id"], target_count=target_per_dataset)
 
-    if db.execute("SELECT COUNT(*) AS c FROM resource_requests WHERE status='Pending'").fetchone()["c"] == 0:
-        sample_requests = (
-            ("sms", "Need 30 liters drinking water urgently for 12 families in Jaipur", "Jaipur", "Malviya Nagar", "+91-9800001001"),
-            ("web", "Need 30 liters drinking water urgently for families in Jaipur", "Jaipur", "Malviya Nagar", None),
-            ("sms", "Need 20 liters safe drinking water in Delhi Lajpat Nagar urgent", "Delhi", "Lajpat Nagar", "+91-9800001005"),
-            ("whatsapp", "Need 25 emergency food ration packs in Delhi Lajpat Nagar", "Delhi", "Lajpat Nagar", "+91-9800001002"),
-            ("web", "Urgent 10 trauma first-aid kits needed in Bengaluru Jayanagar", "Bengaluru", "Jayanagar", None),
-            ("sms", "Need 15 packets ORS medicine and fever tablets in Hyderabad Madhapur", "Hyderabad", "Madhapur", "+91-9800001003"),
-            ("web", "Need 20 warm blankets and winter clothing sets in Chennai Velachery", "Chennai", "Velachery", None),
-            ("sms", "Require ambulance transport for elderly patient in Jaipur urgent", "Jaipur", "Malviya Nagar", "+91-9800001004"),
+    existing_rr_count = db.execute("SELECT COUNT(*) AS c FROM resource_requests").fetchone()["c"]
+    pending_rr_count = db.execute("SELECT COUNT(*) AS c FROM resource_requests WHERE status='Pending'").fetchone()["c"]
+    rr_needed = target_per_dataset - existing_rr_count if existing_rr_count < target_per_dataset else (target_per_dataset if pending_rr_count == 0 else 0)
+    if rr_needed > 0:
+        templates = (
+            ("sms", "drinking_water", "Drinking water", 30, "liters", "critical", "Need 30 liters drinking water urgently for families"),
+            ("web", "food", "Emergency ration pack", 25, "packs", "high", "Need 25 emergency dry ration meal packs"),
+            ("whatsapp", "medical_supply", "First-aid trauma kit", 10, "kits", "critical", "Urgent 10 trauma first-aid kits needed"),
+            ("sms", "medicine", "ORS & fever medicine", 15, "packets", "high", "Need 15 packets ORS medicine and fever tablets"),
+            ("web", "clothing", "Thermal blanket", 20, "units", "medium", "Need 20 warm thermal blankets and clothing sets"),
+            ("whatsapp", "hygiene_kit", "Hygiene relief kit", 18, "kits", "high", "Requesting 18 family hygiene and sanitation kits"),
+            ("web", "emergency_supply", "Solar lantern", 12, "units", "medium", "Need 12 solar lanterns and emergency backup lights"),
+            ("sms", "transport", "Patient transport support", 4, "units", "critical", "Require medical evacuation transport vehicle urgent"),
         )
-        existing_for_dedup = []
-        for idx, (channel, raw_text, city, area, contact) in enumerate(sample_requests):
-            analysis = analyze_resource_request(raw_text, existing_requests=existing_for_dedup)
-            created_ts = (base_dt - timedelta(hours=idx * 2 + 1)).isoformat()
+        channels = ("sms", "web", "whatsapp")
+        first_water_id = None
+        for idx in range(rr_needed):
+            tpl_channel, cat, res_name, qty, unit, urg, base_msg = templates[idx % len(templates)]
+            city, area = locations[idx % len(locations)]
+            if idx % 15 == 1 and first_water_id is not None:
+                cat, res_name, qty, unit, urg = "drinking_water", "Drinking water", 30, "liters", "critical"
+                city, area = "Jaipur", "Malviya Nagar"
+                raw_text = "Need 30 liters drinking water urgently for families in Jaipur"
+                dup_of = first_water_id
+                dup_reason = f"Similar drinking water request #{first_water_id} (similarity 0.92)"
+            else:
+                raw_text = f"{base_msg} in {city} {area}"
+                dup_of = None
+                dup_reason = None
+            channel = channels[idx % len(channels)] if idx >= len(templates) else tpl_channel
+            created_ts = (base_dt - timedelta(minutes=idx * 20 + 5)).isoformat()
             cur = db.execute(
                 """INSERT INTO resource_requests(
                        requester_id,provider_id,channel,raw_text,category,resource_name,
@@ -436,153 +440,326 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                 (
                     channel,
                     raw_text,
-                    analysis["category"],
-                    analysis["resource_name"],
-                    analysis["quantity"],
-                    analysis["unit"],
-                    analysis.get("city") or city,
+                    cat,
+                    res_name,
+                    qty,
+                    unit,
+                    city,
                     area,
-                    analysis["urgency"],
-                    analysis["confidence"],
-                    analysis["duplicate_of_id"],
-                    analysis["duplicate_reason"],
-                    contact,
+                    urg,
+                    0.91,
+                    dup_of,
+                    dup_reason,
+                    f"+91-98000{10000 + idx}" if channel != "web" else None,
                     created_ts,
                     created_ts,
                 ),
             )
-            existing_for_dedup.append({
-                "id": cur.lastrowid,
-                "raw_text": raw_text,
-                "category": analysis["category"],
-                "city": analysis.get("city") or city,
-            })
+            if cat == "drinking_water" and first_water_id is None:
+                first_water_id = cur.lastrowid
 
-    if db.execute("SELECT COUNT(*) AS c FROM resource_allocations").fetchone()["c"] == 0 and partners:
-        primary_partner = partners[0]
-        inv_rows = [
-            json_row(r)
-            for r in db.execute(
-                "SELECT * FROM inventory_items WHERE provider_id=? AND available_quantity > 0",
-                (primary_partner["id"],),
-            ).fetchall()
-        ]
-        pending_reqs = [
-            json_row(r)
-            for r in db.execute("SELECT * FROM resource_requests WHERE status='Pending' ORDER BY created_at ASC").fetchall()
-        ]
-        suggestions = optimize_resource_allocations(pending_reqs, inv_rows)
-        for s_idx, sug in enumerate(suggestions[:4]):
-            is_approved = s_idx == 3
-            db.execute(
-                """INSERT INTO resource_allocations(
-                       request_id,item_id,provider_id,suggested_quantity,approved_quantity,score,rationale,
-                       status,decided_by,decided_at,created_at,updated_at
-                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    sug["request_id"],
-                    sug["item_id"],
-                    primary_partner["id"],
-                    sug["suggested_quantity"],
-                    sug["suggested_quantity"] if is_approved else None,
-                    sug["score"],
-                    sug["rationale"],
-                    "Approved" if is_approved else "Suggested",
-                    primary_partner["id"] if is_approved else None,
-                    now_iso if is_approved else None,
-                    now_iso,
-                    now_iso,
-                ),
-            )
+    for partner in (partners[:4] if seed_all_partners else partners[:1]):
+        existing_alloc = db.execute(
+            "SELECT COUNT(*) AS c FROM resource_allocations WHERE provider_id=?",
+            (partner["id"],),
+        ).fetchone()["c"]
+        if existing_alloc < target_per_dataset:
+            inv_rows = [
+                json_row(r)
+                for r in db.execute(
+                    "SELECT * FROM inventory_items WHERE provider_id=? AND available_quantity > 0",
+                    (partner["id"],),
+                ).fetchall()
+            ]
+            pending_reqs = [
+                json_row(r)
+                for r in db.execute("SELECT * FROM resource_requests WHERE status='Pending' ORDER BY id ASC LIMIT 60").fetchall()
+            ]
+            suggestions = optimize_resource_allocations(pending_reqs, inv_rows)
+            created_pairs = set()
+            to_insert = []
+            for s in suggestions:
+                pair = (s["request_id"], s["item_id"])
+                if pair not in created_pairs:
+                    created_pairs.add(pair)
+                    to_insert.append(s)
+            if len(to_insert) < target_per_dataset - existing_alloc and inv_rows and pending_reqs:
+                for p_idx, req in enumerate(pending_reqs):
+                    if len(to_insert) >= target_per_dataset - existing_alloc:
+                        break
+                    item = inv_rows[p_idx % len(inv_rows)]
+                    pair = (req["id"], item["id"])
+                    if pair in created_pairs:
+                        continue
+                    created_pairs.add(pair)
+                    to_insert.append({
+                        "request_id": req["id"],
+                        "item_id": item["id"],
+                        "suggested_quantity": max(1, min(int(item["available_quantity"]), int(req.get("quantity") or 5))),
+                        "score": round(0.78 + (p_idx % 20) * 0.01, 2),
+                        "rationale": f"AI priority match for {req.get('city') or 'local'} ({req.get('urgency') or 'medium'})",
+                    })
+            for a_idx, sug in enumerate(to_insert[: target_per_dataset - existing_alloc]):
+                status = "Dispatched" if a_idx % 10 == 9 else "Approved" if a_idx % 5 == 4 else "Suggested"
+                decided = status != "Suggested"
+                db.execute(
+                    """INSERT INTO resource_allocations(
+                           request_id,item_id,provider_id,suggested_quantity,approved_quantity,score,rationale,
+                           status,decided_by,decided_at,created_at,updated_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        sug["request_id"],
+                        sug["item_id"],
+                        partner["id"],
+                        sug["suggested_quantity"],
+                        sug["suggested_quantity"] if decided else None,
+                        sug["score"],
+                        sug["rationale"],
+                        status,
+                        partner["id"] if decided else None,
+                        now_iso if decided else None,
+                        (base_dt - timedelta(minutes=a_idx * 10)).isoformat(),
+                        now_iso,
+                    ),
+                )
 
     if include_extra_records:
-        ngo_verified = db.execute("SELECT id FROM users WHERE role='NGO' AND verified=1 ORDER BY id ASC LIMIT 1").fetchone()
-        if ngo_verified and db.execute("SELECT COUNT(*) AS c FROM shelters WHERE verified=1 AND blocked=0 AND closed=0 AND beds_available <= 2").fetchone()["c"] == 0:
-            db.execute(
-                """INSERT INTO shelters(
-                       ngo_id,name,city,area,address,phone,beds_available,women_safe,
-                       family_friendly,verified,blocked,closed,updated_at
-                   ) VALUES(?,?,?,?,?,?,2,1,1,1,0,0,?)""",
-                (ngo_verified["id"], "Anand Vihar Transit Shelter", "Delhi", "Anand Vihar", "Block C Relief Transit Hub", "011-22001122", now_iso),
-            )
+        ngo_partners = [p for p in partners if p["role"] == "NGO"]
+        host_partners = [p for p in partners if p["role"] == "HOST"]
+        civilians = db.execute("SELECT id FROM users WHERE role='DISPLACED' ORDER BY id DESC LIMIT 10").fetchall()
+
+        if ngo_partners:
+            ngo_ordered = sorted(ngo_partners, key=lambda r: (-r["verified"], -r["id"]))
+            existing_shelters = db.execute("SELECT COUNT(*) AS c FROM shelters").fetchone()["c"]
+            shelter_ids = [r["id"] for r in db.execute("SELECT id FROM shelters ORDER BY id ASC").fetchall()]
+            for idx in range(existing_shelters, target_per_dataset):
+                owner = ngo_ordered[idx % len(ngo_ordered)]
+                city, area = locations[idx % len(locations)]
+                beds = 2 if idx % 8 == 0 else 1 if idx % 15 == 0 else (6 + (idx * 3) % 34)
+                cur = db.execute(
+                    """INSERT INTO shelters(
+                           ngo_id,name,city,area,address,phone,beds_available,women_safe,
+                           family_friendly,verified,blocked,closed,updated_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?,1,0,0,?)""",
+                    (
+                        owner["id"],
+                        f"{area} Relief Shelter #{idx + 1}",
+                        city,
+                        area,
+                        f"Sector {(idx % 12) + 1}, {area}, {city}",
+                        f"011-400{1000 + idx}",
+                        beds,
+                        1 if idx % 2 == 0 else 0,
+                        1 if idx % 3 != 0 else 0,
+                        (base_dt - timedelta(hours=idx % 48)).isoformat(),
+                    ),
+                )
+                shelter_ids.append(cur.lastrowid)
+
+            existing_alerts = db.execute("SELECT COUNT(*) AS c FROM alerts").fetchone()["c"]
+            alert_types = ("Warning", "Food", "Shelter", "Medical")
+            for idx in range(existing_alerts, target_per_dataset):
+                owner = ngo_ordered[idx % len(ngo_ordered)]
+                city, area = locations[idx % len(locations)]
+                atype = alert_types[idx % len(alert_types)]
+                ts = (base_dt - timedelta(minutes=idx * 35)).isoformat()
+                db.execute(
+                    """INSERT INTO alerts(
+                           ngo_id,title,message,type,expires_at,blocked,archived,updated_at,created_at
+                       ) VALUES(?,?,?,?,NULL,0,0,?,?)""",
+                    (
+                        owner["id"],
+                        f"{atype} update — {area}, {city} (#{idx + 1})",
+                        f"Community coordination notice for {area}, {city}: mobile relief support and supplies active.",
+                        atype,
+                        ts,
+                        ts,
+                    ),
+                )
+
+        if host_partners:
+            existing_accom = db.execute("SELECT COUNT(*) AS c FROM accommodations").fetchone()["c"]
+            accom_ids = [r["id"] for r in db.execute("SELECT id FROM accommodations ORDER BY id ASC").fetchall()]
+            for idx in range(existing_accom, target_per_dataset):
+                owner = host_partners[idx % len(host_partners)]
+                city, area = locations[idx % len(locations)]
+                rooms = 2 + (idx % 4)
+                avail = 1 if idx % 5 == 0 else rooms
+                cur = db.execute(
+                    """INSERT INTO accommodations(
+                           host_id,city,area,address,rooms,rooms_available,women_only,
+                           description,verified,blocked,closed,updated_at
+                       ) VALUES(?,?,?,?,?,?,?,?,1,0,0,?)""",
+                    (
+                        owner["id"],
+                        city,
+                        area,
+                        f"Lane {(idx % 9) + 1}, {area}, {city}",
+                        rooms,
+                        avail,
+                        1 if idx % 3 == 0 else 0,
+                        f"Verified temporary family stay near transit corridor in {area}, {city}.",
+                        (base_dt - timedelta(hours=idx % 36)).isoformat(),
+                    ),
+                )
+                accom_ids.append(cur.lastrowid)
+        else:
+            accom_ids = [r["id"] for r in db.execute("SELECT id FROM accommodations ORDER BY id ASC").fetchall()]
+
+        if partners:
+            existing_services = db.execute("SELECT COUNT(*) AS c FROM services").fetchone()["c"]
+            svc_categories = ("Food", "Healthcare", "Medical", "Legal", "Transport")
+            for idx in range(existing_services, target_per_dataset):
+                owner = partners[idx % len(partners)]
+                city, area = locations[idx % len(locations)]
+                cat = svc_categories[idx % len(svc_categories)]
+                db.execute(
+                    """INSERT INTO services(
+                           ngo_id,name,category,city,opening_hours,contact,address,
+                           verified,blocked,closed,updated_at
+                       ) VALUES(?,?,?,?,?,?,?,1,0,0,?)""",
+                    (
+                        owner["id"],
+                        f"{area} {cat} Support Centre #{idx + 1}",
+                        cat,
+                        city,
+                        "08:00-20:00" if idx % 2 == 0 else "24 hours",
+                        f"+91-98110{10000 + idx}",
+                        f"{area}, {city}",
+                        (base_dt - timedelta(hours=idx % 24)).isoformat(),
+                    ),
+                )
 
         existing_hrs = db.execute("SELECT id,type,message,location_text,ai_category FROM help_requests").fetchall()
         for hr in existing_hrs:
             if hr["ai_category"] is None:
                 text = hr["message"] or hr["type"] or "Shelter assistance"
-                parsed = analyze_resource_request(text, default_category=("shelter" if hr["type"] == "shelter" else "other"))
+                cat = "shelter" if hr["type"] == "shelter" else "accommodation" if hr["type"] == "accommodation" else "medical_supply"
                 db.execute(
-                    """UPDATE help_requests SET ai_category=?,ai_urgency=?,ai_quantity=?,ai_summary=? WHERE id=?""",
-                    (
-                        parsed["category"],
-                        parsed["urgency"],
-                        f"{parsed['quantity']} {parsed['unit'] or ''}".strip() if parsed.get("quantity") else None,
-                        f"{parsed['category']} ({parsed['urgency']})",
-                        hr["id"],
-                    ),
+                    """UPDATE help_requests SET ai_category=?,ai_urgency='medium',ai_summary=? WHERE id=?""",
+                    (cat, f"{cat} request: {text[:80]}", hr["id"]),
                 )
 
-        if db.execute("SELECT COUNT(*) AS c FROM help_requests WHERE is_sos=1").fetchone()["c"] < 3:
-            sample_sos = (
-                ("SOS emergency medical and clean water request for injured elderly resident", "Malviya Nagar, Jaipur", "Sample Caller Jaipur", "+91-9811100001", "medical_supply", "critical"),
-                ("Urgent evacuation and medical support needed near Malviya Nagar transit point", "Malviya Nagar, Jaipur", "Sample Caller Two", "+91-9811100002", "medicine", "critical"),
-                ("SOS urgent shelter and drinking water for 4 children", "Lajpat Nagar, Delhi", "Sample Caller Delhi", "+91-9811100003", "drinking_water", "critical"),
-            )
-            for idx, (msg, loc, caller, contact, cat, urg) in enumerate(sample_sos):
-                ts = (base_dt - timedelta(hours=idx + 1)).isoformat()
-                db.execute(
-                    """INSERT INTO help_requests(
-                           type,message,requester_name,contact,location_text,status,is_sos,
-                           ai_category,ai_urgency,ai_summary,updated_at,created_at
-                       ) VALUES('SOS',?,?,?,?,'Pending',1,?,?,?,?,?)""",
-                    (msg, caller, contact, loc, cat, urg, f"{cat} ({urg}) SOS in {loc}", ts, ts),
-                )
+        shelter_ids = [r["id"] for r in db.execute("SELECT id FROM shelters ORDER BY id ASC LIMIT 60").fetchall()]
+        existing_hr_count = len(existing_hrs)
+        if existing_hr_count < target_per_dataset:
+            sos_categories = ("Medical Emergency", "Rescue / Evacuation", "drinking_water", "food")
+            for idx in range(existing_hr_count, target_per_dataset):
+                city, area = locations[idx % len(locations)]
+                ts = (base_dt - timedelta(minutes=idx * 25 + 10)).isoformat()
+                if idx % 2 == 0:
+                    cat = sos_categories[(idx // 2) % len(sos_categories)]
+                    db.execute(
+                        """INSERT INTO help_requests(
+                               type,message,requester_name,contact,location_text,status,is_sos,
+                               ai_category,ai_urgency,ai_summary,updated_at,created_at
+                           ) VALUES('SOS',?,?,?,?,'Pending',1,?,'critical',?,?,?)""",
+                        (
+                            f"Urgent SOS {cat} assistance needed at {area}, {city}",
+                            f"Emergency Caller #{idx + 1}",
+                            f"+91-98220{10000 + idx}",
+                            f"{area}, {city}",
+                            cat,
+                            f"{cat} (critical) SOS in {area}, {city}",
+                            ts,
+                            ts,
+                        ),
+                    )
+                else:
+                    req_uid = civilians[idx % len(civilians)]["id"] if civilians else None
+                    use_accom = bool(accom_ids and idx % 4 == 3)
+                    s_id = None if use_accom or not shelter_ids else shelter_ids[idx % len(shelter_ids)]
+                    a_id = accom_ids[idx % len(accom_ids)] if use_accom else None
+                    rtype = "accommodation" if a_id else "shelter"
+                    db.execute(
+                        """INSERT INTO help_requests(
+                               requester_id,shelter_id,accommodation_id,type,message,status,is_sos,
+                               ai_category,ai_urgency,ai_summary,updated_at,created_at
+                           ) VALUES(?,?,?,?,?,'Pending',0,?,'high',?,?,?)""",
+                        (
+                            req_uid,
+                            s_id,
+                            a_id,
+                            rtype,
+                            f"Requesting safe {rtype} space for 3 family members in {area}, {city}",
+                            rtype,
+                            f"{rtype} (high) request for {city}",
+                            ts,
+                            ts,
+                        ),
+                    )
 
-    if db.execute("SELECT COUNT(*) AS c FROM partner_verification_documents").fetchone()["c"] == 0 and partners:
-        p_ordered = sorted(partners, key=lambda r: (r["verified"], r["id"]))
-        for p_idx, partner in enumerate(p_ordered[:2]):
-            if p_idx == 0:
-                doc_text = f"Organization: {partner['name']}\nRegistration No: NGO-2026-401\nAddress: 14 Relief Marg, Jaipur"
-                sub_reg, sub_addr = "NGO-2026-401", "14 Relief Marg, Jaipur"
-                doc_types = (("Registration Certificate", "org-registration-cert.txt"), ("Address Proof", "office-address-proof.txt"))
+    if db.execute("SELECT COUNT(*) AS c FROM partner_verification_documents").fetchone()["c"] < 4 and partners:
+        for p_idx, partner in enumerate(partners[:4]):
+            has_doc = db.execute(
+                "SELECT 1 FROM partner_verification_documents WHERE user_id=? LIMIT 1",
+                (partner["id"],),
+            ).fetchone()
+            if has_doc:
+                continue
+            if p_idx % 2 == 0:
+                doc_text = f"Organization: {partner['name']}\nRegistration No: NGO-2026-{400 + p_idx}\nAddress: 14 Relief Marg, Jaipur"
+                sub_reg, sub_addr = f"NGO-2026-{400 + p_idx}", "14 Relief Marg, Jaipur"
+                incons = []
+                miss = []
+                addr_cmp = "Matches submitted address"
             else:
-                doc_text = f"Organization: {partner['name']}\nRegistration No: ORG-2026-778\nAddress: 88 Harbor Lane, Mumbai"
-                sub_reg, sub_addr = "ORG-2026-778", "22 Old Station Road, Delhi"
-                doc_types = (("Registration Certificate", "pending-partner-cert.txt"),)
-            for dtype, dname in doc_types:
-                cur = db.execute(
-                    """INSERT INTO partner_verification_documents(
-                           user_id,document_type,document_name,document_text,submitted_reg_number,submitted_address,created_at,updated_at
-                       ) VALUES(?,?,?,?,?,?,?,?)""",
-                    (partner["id"], dtype, dname, doc_text, sub_reg, sub_addr, now_iso, now_iso),
-                )
-                docs = [
-                    json_row(r)
-                    for r in db.execute(
-                        "SELECT * FROM partner_verification_documents WHERE user_id=? ORDER BY created_at DESC",
-                        (partner["id"],),
-                    ).fetchall()
-                ]
-                summary_json = json.dumps(analyze_verification_documents(json_row(partner), docs))
-                db.execute("UPDATE partner_verification_documents SET ai_summary_json=? WHERE id=?", (summary_json, cur.lastrowid))
+                doc_text = f"Organization: {partner['name']}\nRegistration No: ORG-2026-{770 + p_idx}\nAddress: 88 Harbor Lane, Mumbai"
+                sub_reg, sub_addr = f"ORG-2026-{770 + p_idx}", "22 Old Station Road, Delhi"
+                incons = ["Document address differs from submitted registration address."]
+                miss = ["Address Proof recommended for manual verification."]
+                addr_cmp = "Address mismatch detected (Mumbai vs Delhi)"
+            ai_summary = {
+                "has_documents": True,
+                "extracted_org_name": partner["name"],
+                "extracted_registration_number": sub_reg,
+                "extracted_address": "14 Relief Marg, Jaipur" if p_idx % 2 == 0 else "88 Harbor Lane, Mumbai",
+                "address_comparison": addr_cmp,
+                "missing_document_warnings": miss,
+                "inconsistency_warnings": incons,
+                "verification_summary": f"Reviewed Registration Certificate for {partner['name']}.",
+                "mode": "local-nlp",
+            }
+            db.execute(
+                """INSERT INTO partner_verification_documents(
+                       user_id,document_type,document_name,document_text,submitted_reg_number,submitted_address,ai_summary_json,created_at,updated_at
+                   ) VALUES(?,'Registration Certificate',?,?,?,?,?,?,?)""",
+                (
+                    partner["id"],
+                    f"partner-registration-{partner['id']}.txt",
+                    doc_text,
+                    sub_reg,
+                    sub_addr,
+                    json.dumps(ai_summary),
+                    now_iso,
+                    now_iso,
+                ),
+            )
 
-    if db.execute("SELECT COUNT(*) AS c FROM missed_call_logs").fetchone()["c"] == 0:
-        for phone, city, topic, resp in (
-            ("+91-9810002001", "Delhi", "shelters", "WarBridge Missed-Call Info: Shelter: Sahyog Community Shelter (Lajpat Nagar, Delhi, 18 beds) | Emergency: 112 | Women: 181 | Child: 1098"),
-            ("+91-9810002002", "Jaipur", "medical", "WarBridge Missed-Call Info: Service: Mobile Medical Desk [Healthcare] (Jaipur) | Emergency: 112 | Women: 181 | Child: 1098"),
-            ("+91-9810002003", "Bengaluru", "food", "WarBridge Missed-Call Info: Shelter: Namma Safe Haven (Jayanagar, Bengaluru, 20 beds) | Emergency: 112 | Women: 181 | Child: 1098"),
-        ):
+    existing_mc = db.execute("SELECT COUNT(*) AS c FROM missed_call_logs").fetchone()["c"]
+    if existing_mc < target_per_dataset:
+        topics = ("shelters", "food", "medical", "alerts")
+        for idx in range(existing_mc, target_per_dataset):
+            city, area = locations[idx % len(locations)]
+            topic = topics[idx % len(topics)]
+            ts = (base_dt - timedelta(minutes=idx * 15)).isoformat()
             db.execute(
                 """INSERT INTO missed_call_logs(caller_phone,city,requested_topic,response_text,status,created_at)
                    VALUES(?,?,?,?,'Processed',?)""",
-                (phone, city, topic, resp, now_iso),
+                (
+                    f"+91-98100{20000 + idx}",
+                    city,
+                    topic,
+                    f"WarBridge Missed-Call Info: {topic.title()} support active in {area}, {city} | Emergency: 112 | Women: 181 | Child: 1098",
+                    ts,
+                ),
             )
 
-    if actor_id is not None or not db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_seeded'").fetchone():
+    if actor_id is not None or not db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_seeded'").fetchone():
         db.execute(
             """INSERT INTO audit_log(actor_id,action,target_type,target_id,detail,created_at)
-               VALUES(?, 'ai_showcase_seeded', 'system', NULL, ?, ?)""",
-            (actor_id, f"Seeded AI/ML showcase dataset (inventory_items_added={added_inventory}).", now_iso),
+               VALUES(?, 'ai_showcase_60_seeded', 'system', NULL, ?, ?)""",
+            (actor_id, f"Seeded 60-record AI/ML showcase datasets (inventory_items_added={added_inventory}).", now_iso),
         )
     return added_inventory
 
@@ -925,7 +1102,7 @@ def init_db():
 
     if APP_ENV == "production":
         has_partner = db.execute("SELECT 1 FROM users WHERE role IN ('NGO','HOST') LIMIT 1").fetchone()
-        already_seeded = db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_seeded' LIMIT 1").fetchone()
+        already_seeded = db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_seeded' LIMIT 1").fetchone()
         if has_partner and not already_seeded:
             seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_all_partners=True)
             db.commit()
@@ -3357,7 +3534,7 @@ def missed_call_incoming():
 @role_required("ADMIN", "NGO")
 def missed_call_logs(user):
     rows = get_db().execute(
-        "SELECT id,city,requested_topic,response_text,status,created_at FROM missed_call_logs ORDER BY created_at DESC LIMIT 50"
+        "SELECT id,city,requested_topic,response_text,status,created_at FROM missed_call_logs ORDER BY created_at DESC LIMIT 100"
     ).fetchall()
     return jsonify({"logs": [json_row(r) for r in rows]})
 
@@ -3469,7 +3646,7 @@ def list_inventory(user):
     movements = [
         json_row(row)
         for row in db.execute(
-            "SELECT * FROM inventory_movements WHERE provider_id=? ORDER BY created_at DESC LIMIT 50",
+            "SELECT * FROM inventory_movements WHERE provider_id=? ORDER BY created_at DESC LIMIT 200",
             (user["id"],),
         ).fetchall()
     ]
@@ -3729,7 +3906,7 @@ def list_allocations(user):
                JOIN inventory_items i ON i.id=a.item_id
                JOIN resource_requests rr ON rr.id=a.request_id
                WHERE a.provider_id=?
-               ORDER BY a.created_at DESC LIMIT 50""",
+               ORDER BY a.created_at DESC LIMIT 100""",
             (user["id"],),
         ).fetchall()
     ]
