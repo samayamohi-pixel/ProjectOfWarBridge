@@ -169,7 +169,7 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
                         "SELECT version FROM schema_migrations ORDER BY version"
                     ).fetchall()
                 ],
-                [1, 2, 3, 4],
+                [1, 2, 3, 4, 5],
             )
             indexes = {
                 row["indexname"]
@@ -188,6 +188,11 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
                     "idx_alerts_expires_at",
                     "idx_audit_log_created_at",
                     "idx_notifications_request_status",
+                    "idx_inventory_items_provider",
+                    "idx_inventory_movements_item",
+                    "idx_resource_requests_status_cat",
+                    "idx_resource_allocations_status",
+                    "idx_verification_docs_user",
                 }.issubset(indexes)
             )
             get_db().commit()

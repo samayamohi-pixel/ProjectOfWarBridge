@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import os
 import re
@@ -14,6 +15,26 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from database import DatabaseIntegrityError, connect_database
+from ai_service import (
+    INVENTORY_CATEGORY_TO_KEY,
+    active_ai_provider_name,
+    analyze_inventory,
+    analyze_provider_capacity,
+    analyze_resource_request,
+    analyze_sos_request,
+    analyze_verification_documents,
+    answer_admin_question,
+    build_request_intelligence,
+    detect_anomalies,
+    generate_admin_report,
+    get_first_aid_guidance,
+    optimize_resource_allocations,
+    parse_sms_command,
+    recommend_resources,
+    refer_civilian_to_facilities,
+    simplify_and_translate_text,
+    summarize_alerts,
+)
 from emergency_adapter import (
     NOTIFICATION_CHANNELS,
     NOTIFICATION_STATES,
@@ -32,7 +53,7 @@ from verification_adapter import (
 
 
 APP_ENV = os.getenv("WARBRIDGE_ENV", "production").strip().lower()
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 PROCESS_STARTED_AT = time.monotonic()
 REQUEST_ID_PATTERN = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-"
@@ -418,6 +439,79 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_rate_limit_events_scope_key_time
             ON rate_limit_events(scope, key_hash, attempted_at);
+        CREATE TABLE IF NOT EXISTS inventory_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider_id INTEGER NOT NULL REFERENCES users(id),
+            name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            unit TEXT NOT NULL,
+            available_quantity INTEGER NOT NULL DEFAULT 0,
+            reserved_quantity INTEGER NOT NULL DEFAULT 0,
+            allocated_quantity INTEGER NOT NULL DEFAULT 0,
+            consumed_quantity INTEGER NOT NULL DEFAULT 0,
+            low_stock_threshold INTEGER NOT NULL DEFAULT 10,
+            city TEXT,
+            area TEXT,
+            updated_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS inventory_movements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+            provider_id INTEGER NOT NULL REFERENCES users(id),
+            movement_type TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            note TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS resource_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            requester_id INTEGER REFERENCES users(id),
+            provider_id INTEGER REFERENCES users(id),
+            channel TEXT NOT NULL DEFAULT 'web',
+            raw_text TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'other',
+            resource_name TEXT,
+            quantity INTEGER,
+            unit TEXT,
+            city TEXT,
+            area TEXT,
+            urgency TEXT NOT NULL DEFAULT 'medium',
+            confidence DOUBLE PRECISION NOT NULL DEFAULT 0,
+            duplicate_of_id INTEGER,
+            duplicate_reason TEXT,
+            status TEXT NOT NULL DEFAULT 'Pending',
+            contact TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS resource_allocations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id INTEGER NOT NULL REFERENCES resource_requests(id),
+            item_id INTEGER NOT NULL REFERENCES inventory_items(id),
+            provider_id INTEGER NOT NULL REFERENCES users(id),
+            suggested_quantity INTEGER NOT NULL,
+            approved_quantity INTEGER,
+            score DOUBLE PRECISION NOT NULL DEFAULT 0,
+            rationale TEXT,
+            status TEXT NOT NULL DEFAULT 'Suggested',
+            decided_by INTEGER REFERENCES users(id),
+            decided_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS partner_verification_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            document_type TEXT NOT NULL,
+            document_name TEXT NOT NULL,
+            document_text TEXT NOT NULL,
+            submitted_reg_number TEXT,
+            submitted_address TEXT,
+            ai_summary_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
             applied_at TEXT NOT NULL
@@ -486,6 +580,23 @@ def init_db():
             """
         )
         db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(4,?)", (utcnow(),))
+        current_version = 4
+    if current_version < 5:
+        ensure_column(db, "help_requests", "ai_category", "TEXT")
+        ensure_column(db, "help_requests", "ai_urgency", "TEXT")
+        ensure_column(db, "help_requests", "ai_quantity", "TEXT")
+        ensure_column(db, "help_requests", "ai_duplicate_of", "INTEGER")
+        ensure_column(db, "help_requests", "ai_summary", "TEXT")
+        db.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_inventory_items_provider ON inventory_items(provider_id);
+            CREATE INDEX IF NOT EXISTS idx_inventory_movements_item ON inventory_movements(item_id);
+            CREATE INDEX IF NOT EXISTS idx_resource_requests_status_cat ON resource_requests(status,category);
+            CREATE INDEX IF NOT EXISTS idx_resource_allocations_status ON resource_allocations(status,provider_id);
+            CREATE INDEX IF NOT EXISTS idx_verification_docs_user ON partner_verification_documents(user_id);
+            """
+        )
+        db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(5,?)", (utcnow(),))
     db.commit()
 
     admin_email = os.getenv("WARBRIDGE_ADMIN_EMAIL")
@@ -1242,14 +1353,32 @@ def create_sos():
     if not allow_rate_limited_attempt("sos", ip, 3, 300):
         return jsonify({"error": "Too many SOS submissions. Please call 112 if this is an emergency."}), 429
     db = get_db()
+    sos_message = str(data.get("message") or "")[:1000]
+    sos_location = str(data.get("location") or "")[:300]
+    recent_sos = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT id,message,location_text,created_at FROM help_requests
+               WHERE is_sos=1 AND status IN ('Pending','Accepted','Escalated')
+               ORDER BY created_at DESC LIMIT 25"""
+        ).fetchall()
+    ]
+    sos_ai = analyze_sos_request(sos_message, sos_location, recent_sos)
     cur = db.execute(
-        """INSERT INTO help_requests(requester_id,type,message,requester_name,contact,location_text,status,is_sos,updated_at,created_at)
-           VALUES(NULL,'SOS',?,?,?,?, 'Pending',1,?,?)""",
+        """INSERT INTO help_requests(
+               requester_id,type,message,requester_name,contact,location_text,
+               status,is_sos,ai_category,ai_urgency,ai_duplicate_of,ai_summary,updated_at,created_at
+           )
+           VALUES(NULL,'SOS',?,?,?,?, 'Pending',1,?,?,?,?,?,?)""",
         (
-            str(data.get("message") or "")[:1000],
+            sos_message,
             str(data.get("name") or "")[:120],
             str(phone)[:40],
-            str(data.get("location") or "")[:300],
+            sos_location,
+            sos_ai["category"],
+            sos_ai["urgency"],
+            sos_ai["duplicate_of_id"],
+            sos_ai["duplicate_reason"],
             utcnow(),
             utcnow(),
         ),
@@ -1519,11 +1648,42 @@ def create_request(user):
         ).fetchone()
     if duplicate:
         return jsonify({"error": "An active request already exists"}), 409
+    request_message = str(data.get("message", ""))[:1000]
+    existing_active = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT id,type AS category,message,location_text AS city FROM help_requests
+               WHERE is_sos=0 AND status IN ('Pending','Accepted')
+               ORDER BY created_at DESC LIMIT 25"""
+        ).fetchall()
+    ]
+    req_ai = analyze_resource_request(
+        request_message,
+        existing_requests=existing_active,
+        default_category=request_type,
+    )
+    ai_quantity = f"{req_ai['quantity']} {req_ai['unit'] or ''}".strip() if req_ai["quantity"] is not None else None
     cur = db.execute(
-        """INSERT INTO help_requests(requester_id,type,message,contact,shelter_id,accommodation_id,status,updated_at,created_at)
-           VALUES(?,?,?,?,?,?, 'Pending', ?, ?)""",
-        (user["id"], request_type, str(data.get("message", ""))[:1000],
-         str(data.get("contact", ""))[:40], shelter_id, accommodation_id, utcnow(), utcnow()),
+        """INSERT INTO help_requests(
+               requester_id,type,message,contact,shelter_id,accommodation_id,status,
+               ai_category,ai_urgency,ai_quantity,ai_duplicate_of,ai_summary,updated_at,created_at
+           )
+           VALUES(?,?,?,?,?,?, 'Pending', ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            user["id"],
+            request_type,
+            request_message,
+            str(data.get("contact", ""))[:40],
+            shelter_id,
+            accommodation_id,
+            req_ai["category"],
+            req_ai["urgency"],
+            ai_quantity,
+            req_ai["duplicate_of_id"],
+            req_ai["duplicate_reason"],
+            utcnow(),
+            utcnow(),
+        ),
     )
     audit_and_commit(db, user["id"], "request_created", "help_request", cur.lastrowid)
     return jsonify({"request": {"id": cur.lastrowid, "status": "Pending"}}), 201
@@ -2536,6 +2696,942 @@ def handle_report(user, report_id, action):
 def audit_log(user):
     rows = get_db().execute("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT 200").fetchall()
     return jsonify({"audit": [json_row(row) for row in rows]})
+
+
+def _fetch_public_listings_snapshot(db):
+    now = utcnow()
+    shelters = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT s.id,s.name,s.city,s.area,s.beds_available,s.women_safe,
+                      s.family_friendly,s.verified,s.closed,s.blocked,s.updated_at
+               FROM shelters s JOIN users u ON u.id=s.ngo_id
+               WHERE s.blocked=0 AND s.closed=0 AND s.verified=1 AND u.verified=1 AND u.blocked=0
+                 AND (u.verification_expires_at IS NULL OR u.verification_expires_at>?)
+               ORDER BY s.beds_available DESC""",
+            (now,),
+        ).fetchall()
+    ]
+    accommodations = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT a.id,a.city,a.area,a.rooms,a.rooms_available,a.women_only,
+                      a.description,a.closed,a.blocked,a.verified,a.updated_at
+               FROM accommodations a JOIN users u ON u.id=a.host_id
+               WHERE a.blocked=0 AND a.closed=0 AND a.verified=1 AND u.verified=1 AND u.blocked=0
+                 AND a.rooms_available > 0
+                 AND (u.verification_expires_at IS NULL OR u.verification_expires_at>?)
+               ORDER BY a.rooms_available DESC""",
+            (now,),
+        ).fetchall()
+    ]
+    services = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT s.id,s.name,s.category,s.city,s.opening_hours,s.contact,s.updated_at
+               FROM services s JOIN users u ON u.id=s.ngo_id
+               WHERE s.blocked=0 AND s.closed=0 AND s.verified=1 AND u.verified=1 AND u.blocked=0
+                 AND (u.verification_expires_at IS NULL OR u.verification_expires_at>?)
+               ORDER BY s.updated_at DESC""",
+            (now,),
+        ).fetchall()
+    ]
+    alerts = [
+        json_row(row)
+        for row in db.execute(
+            """SELECT a.id,a.title,a.message,a.type,a.expires_at,a.created_at,u.name AS partner_name
+               FROM alerts a JOIN users u ON u.id=a.ngo_id
+               WHERE a.blocked=0 AND a.archived=0 AND u.verified=1 AND u.blocked=0
+                 AND (u.verification_expires_at IS NULL OR u.verification_expires_at>?)
+                 AND (a.expires_at IS NULL OR a.expires_at>?)
+               ORDER BY a.created_at DESC LIMIT 10""",
+            (now, now),
+        ).fetchall()
+    ]
+    return shelters, accommodations, services, alerts
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    return jsonify({
+        "provider": active_ai_provider_name(),
+        "status": "ready",
+        "capabilities": [
+            "resource_finder",
+            "sms_assistance",
+            "first_aid_guidance",
+            "alert_summarization",
+            "offline_simplify_translate",
+            "inventory_analysis",
+            "request_extraction_and_deduplication",
+            "resource_matching_allocation",
+            "verification_document_extraction",
+            "admin_database_assistant",
+            "anomaly_detection",
+            "report_generation",
+        ],
+    })
+
+
+@app.post("/api/ai/resource-finder")
+def ai_resource_finder():
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query") or "").strip()[:500]
+    db = get_db()
+    shelters, accommodations, services, _alerts = _fetch_public_listings_snapshot(db)
+    return jsonify(recommend_resources(query, shelters, accommodations, services))
+
+
+@app.post("/api/ai/first-aid")
+def ai_first_aid():
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    situation = str(data.get("situation") or "").strip()[:500]
+    language = str(data.get("language") or "en").strip().lower()
+    if language not in ("en", "hi", "ar"):
+        language = "en"
+    return jsonify(get_first_aid_guidance(situation, language))
+
+
+@app.get("/api/ai/alerts/summary")
+def ai_alerts_summary():
+    language = str(request.args.get("language") or "en").strip().lower()
+    if language not in ("en", "hi", "ar"):
+        language = "en"
+    db = get_db()
+    _shelters, _accommodations, _services, alerts = _fetch_public_listings_snapshot(db)
+    return jsonify(summarize_alerts(alerts, language))
+
+
+@app.post("/api/ai/simplify")
+def ai_simplify():
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or "").strip()[:2000]
+    target_language = str(data.get("target_language") or "en").strip().lower()
+    if not text:
+        return jsonify({"error": "Text is required"}), 400
+    if target_language not in ("en", "hi", "ar"):
+        target_language = "en"
+    return jsonify(simplify_and_translate_text(text, target_language))
+
+
+@app.post("/api/sms/incoming")
+def sms_incoming():
+    webhook_secret = os.getenv("WARBRIDGE_TEXTBEE_WEBHOOK_SECRET", "").strip()
+    supplied_secret = request.headers.get("X-TextBee-Secret", "").strip()
+    webhook_ok = bool(webhook_secret and supplied_secret and secrets.compare_digest(supplied_secret, webhook_secret))
+    if not webhook_ok:
+        denied = require_csrf()
+        if denied:
+            return denied
+
+    data = request.get_json(silent=True) or {}
+    message = str(data.get("message") or "").strip()[:500]
+    phone = str(data.get("phone") or "").strip()[:40]
+    city_hint = str(data.get("city") or "").strip()[:100]
+    if not message:
+        return jsonify({"error": "SMS message text is required"}), 400
+    if phone and not is_valid_phone(phone):
+        return jsonify({"error": "Enter a valid phone number with 7 to 15 digits"}), 400
+
+    db = get_db()
+    shelters, _accommodations, services, alerts = _fetch_public_listings_snapshot(db)
+    parsed = parse_sms_command(message, shelters, services, alerts)
+    extracted = parsed["extracted"]
+    created_id = None
+    created_type = None
+
+    if parsed["intent"] == "sos_alert":
+        ip = request.remote_addr or "unknown"
+        if not allow_rate_limited_attempt("sos", ip, 5, 300):
+            return jsonify({"error": "Too many SOS submissions. Please call 112 if this is an emergency."}), 429
+        location_text = city_hint or extracted.get("city") or "SMS location pending"
+        recent_sos = [
+            json_row(row)
+            for row in db.execute(
+                "SELECT id,message,location_text,created_at FROM help_requests WHERE is_sos=1 AND status IN ('Pending','Accepted','Escalated') ORDER BY created_at DESC LIMIT 25"
+            ).fetchall()
+        ]
+        sos_ai = analyze_sos_request(message, location_text, recent_sos)
+        cur = db.execute(
+            """INSERT INTO help_requests(
+                   requester_id,type,message,requester_name,contact,location_text,
+                   status,is_sos,ai_category,ai_urgency,ai_duplicate_of,ai_summary,updated_at,created_at
+               ) VALUES(NULL,'SOS',?,'SMS Sender',?,?,'Pending',1,?,?,?,?,?,?)""",
+            (
+                message,
+                phone,
+                location_text,
+                sos_ai["category"],
+                sos_ai["urgency"],
+                sos_ai["duplicate_of_id"],
+                sos_ai["duplicate_reason"],
+                utcnow(),
+                utcnow(),
+            ),
+        )
+        created_id = cur.lastrowid
+        created_type = "sos"
+        audit_and_commit(db, None, "sms_sos_created", "help_request", created_id)
+        queue_configured_sos_notifications(created_id)
+    elif parsed["intent"] == "resource_request":
+        existing = [
+            json_row(row)
+            for row in db.execute(
+                "SELECT id,raw_text,category,city FROM resource_requests WHERE status IN ('Pending','Allocated') ORDER BY created_at DESC LIMIT 30"
+            ).fetchall()
+        ]
+        known_places = [s["city"] for s in shelters] + [sv["city"] for sv in services]
+        full_analysis = analyze_resource_request(message, existing_requests=existing, known_places=known_places)
+        actor = current_user()
+        now = utcnow()
+        cur = db.execute(
+            """INSERT INTO resource_requests(
+                   requester_id,channel,raw_text,category,resource_name,quantity,unit,
+                   city,area,urgency,confidence,duplicate_of_id,duplicate_reason,status,contact,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Pending',?,?,?)""",
+            (
+                actor["id"] if actor else None,
+                "sms",
+                message,
+                full_analysis["category"],
+                full_analysis["resource_name"],
+                full_analysis["quantity"],
+                full_analysis["unit"],
+                city_hint or full_analysis["city"],
+                full_analysis["area"],
+                full_analysis["urgency"],
+                full_analysis["confidence"],
+                full_analysis["duplicate_of_id"],
+                full_analysis["duplicate_reason"],
+                phone or None,
+                now,
+                now,
+            ),
+        )
+        created_id = cur.lastrowid
+        created_type = "resource_request"
+        audit_and_commit(db, actor["id"] if actor else None, "sms_resource_request_created", "resource_request", created_id)
+
+    return jsonify({**parsed, "created_id": created_id, "created_type": created_type}), 201 if created_id else 200
+
+
+@app.post("/api/resource-requests")
+@role_required("DISPLACED")
+def create_resource_request(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    raw_text = str(data.get("raw_text") or data.get("message") or "").strip()[:1000]
+    if not raw_text:
+        return jsonify({"error": "Describe the resource you need"}), 400
+    city = str(data.get("city") or "").strip()[:100] or None
+    area = str(data.get("area") or "").strip()[:120] or None
+    contact = str(data.get("contact") or "").strip()[:40] or None
+    if contact and not is_valid_phone(contact):
+        return jsonify({"error": "Enter a valid phone number with 7 to 15 digits"}), 400
+
+    db = get_db()
+    existing = [
+        json_row(row)
+        for row in db.execute(
+            "SELECT id,raw_text,category,city FROM resource_requests WHERE status IN ('Pending','Allocated') ORDER BY created_at DESC LIMIT 30"
+        ).fetchall()
+    ]
+    shelters, accommodations, services, _alerts = _fetch_public_listings_snapshot(db)
+    known_places = [s["city"] for s in shelters] + [a["city"] for a in accommodations] + [sv["city"] for sv in services]
+    analysis = analyze_resource_request(raw_text, existing_requests=existing, known_places=known_places)
+
+    explicit_qty = data.get("quantity")
+    if explicit_qty is not None and explicit_qty != "":
+        try:
+            qty_val = int(explicit_qty)
+            if qty_val > 0:
+                analysis["quantity"] = qty_val
+        except (TypeError, ValueError):
+            return jsonify({"error": "quantity must be a positive integer"}), 400
+
+    now = utcnow()
+    cur = db.execute(
+        """INSERT INTO resource_requests(
+               requester_id,channel,raw_text,category,resource_name,quantity,unit,
+               city,area,urgency,confidence,duplicate_of_id,duplicate_reason,status,contact,created_at,updated_at
+           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'Pending',?,?,?)""",
+        (
+            user["id"],
+            "web",
+            raw_text,
+            analysis["category"],
+            analysis["resource_name"],
+            analysis["quantity"],
+            analysis["unit"],
+            city or analysis["city"],
+            area or analysis["area"],
+            analysis["urgency"],
+            analysis["confidence"],
+            analysis["duplicate_of_id"],
+            analysis["duplicate_reason"],
+            contact,
+            now,
+            now,
+        ),
+    )
+    audit_and_commit(db, user["id"], "resource_request_created", "resource_request", cur.lastrowid)
+    created = json_row(db.execute("SELECT * FROM resource_requests WHERE id=?", (cur.lastrowid,)).fetchone())
+    return jsonify({"request": created, "ai": analysis}), 201
+
+
+@app.get("/api/resource-requests/mine")
+@role_required("DISPLACED")
+def my_resource_requests(user):
+    rows = get_db().execute(
+        "SELECT * FROM resource_requests WHERE requester_id=? ORDER BY created_at DESC",
+        (user["id"],),
+    ).fetchall()
+    return jsonify({"requests": [json_row(row) for row in rows]})
+
+
+@app.post("/api/resource-requests/<int:req_id>/cancel")
+@role_required("DISPLACED")
+def cancel_resource_request(user, req_id):
+    denied = require_csrf()
+    if denied:
+        return denied
+    db = get_db()
+    row = db.execute("SELECT * FROM resource_requests WHERE id=? AND requester_id=?", (req_id, user["id"])).fetchone()
+    if not row:
+        return jsonify({"error": "Resource request not found"}), 404
+    if row["status"] not in ("Pending", "Allocated"):
+        return jsonify({"error": "Request cannot be cancelled"}), 409
+    db.execute("UPDATE resource_requests SET status='Cancelled',updated_at=? WHERE id=?", (utcnow(), req_id))
+    audit_and_commit(db, user["id"], "resource_request_cancelled", "resource_request", req_id)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/inventory")
+@role_required("NGO", "HOST")
+def list_inventory(user):
+    db = get_db()
+    items = [
+        json_row(row)
+        for row in db.execute(
+            "SELECT * FROM inventory_items WHERE provider_id=? ORDER BY updated_at DESC",
+            (user["id"],),
+        ).fetchall()
+    ]
+    movements = [
+        json_row(row)
+        for row in db.execute(
+            "SELECT * FROM inventory_movements WHERE provider_id=? ORDER BY created_at DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+    ]
+    return jsonify({"items": items, "movements": movements})
+
+
+@app.post("/api/inventory")
+@role_required("NGO", "HOST")
+def create_inventory_item(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()[:120]
+    category = str(data.get("category") or "").strip()
+    unit = str(data.get("unit") or "units").strip()[:40]
+    city = str(data.get("city") or "").strip()[:100] or None
+    area = str(data.get("area") or "").strip()[:120] or None
+    if not name or category not in INVENTORY_CATEGORY_TO_KEY:
+        return jsonify({"error": "Valid resource name and supported inventory category are required"}), 400
+    try:
+        available = int(data.get("available_quantity", 0))
+        threshold = int(data.get("low_stock_threshold", 10))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Quantities must be integers"}), 400
+    if available < 0 or threshold < 0:
+        return jsonify({"error": "Quantities must be non-negative"}), 400
+
+    db = get_db()
+    now = utcnow()
+    cur = db.execute(
+        """INSERT INTO inventory_items(
+               provider_id,name,category,unit,available_quantity,reserved_quantity,
+               allocated_quantity,consumed_quantity,low_stock_threshold,city,area,updated_at,created_at
+           ) VALUES(?,?,?,?,?,0,0,0,?,?,?,?,?)""",
+        (user["id"], name, category, unit, available, threshold, city, area, now, now),
+    )
+    if available > 0:
+        db.execute(
+            """INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at)
+               VALUES(?,?,'restock',?,'Initial stock entry',?)""",
+            (cur.lastrowid, user["id"], available, now),
+        )
+    audit_and_commit(db, user["id"], "inventory_item_created", "inventory_item", cur.lastrowid)
+    item = json_row(db.execute("SELECT * FROM inventory_items WHERE id=?", (cur.lastrowid,)).fetchone())
+    return jsonify({"item": item}), 201
+
+
+@app.patch("/api/inventory/<int:item_id>")
+@role_required("NGO", "HOST")
+def update_inventory_item(user, item_id):
+    denied = require_csrf()
+    if denied:
+        return denied
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").strip().lower()
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    item = db.execute("SELECT * FROM inventory_items WHERE id=? AND provider_id=?", (item_id, user["id"])).fetchone()
+    if not item:
+        db.rollback()
+        return jsonify({"error": "Inventory item not found"}), 404
+
+    now = utcnow()
+    if action in ("restock", "consume"):
+        try:
+            delta = int(data.get("quantity", 0))
+        except (TypeError, ValueError):
+            db.rollback()
+            return jsonify({"error": "quantity must be a positive integer"}), 400
+        if delta < 1:
+            db.rollback()
+            return jsonify({"error": "quantity must be a positive integer"}), 400
+        if action == "restock":
+            db.execute(
+                "UPDATE inventory_items SET available_quantity=available_quantity+?,updated_at=? WHERE id=?",
+                (delta, now, item_id),
+            )
+        else:
+            if item["available_quantity"] < delta:
+                db.rollback()
+                return jsonify({"error": "Insufficient available stock to consume"}), 409
+            db.execute(
+                """UPDATE inventory_items
+                   SET available_quantity=available_quantity-?,consumed_quantity=consumed_quantity+?,updated_at=?
+                   WHERE id=?""",
+                (delta, delta, now, item_id),
+            )
+        db.execute(
+            "INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at) VALUES(?,?,?,?,?,?)",
+            (item_id, user["id"], action, delta, str(data.get("note") or "")[:200] or None, now),
+        )
+    else:
+        fields = {}
+        if "low_stock_threshold" in data:
+            try:
+                threshold = int(data["low_stock_threshold"])
+            except (TypeError, ValueError):
+                db.rollback()
+                return jsonify({"error": "low_stock_threshold must be non-negative"}), 400
+            if threshold < 0:
+                db.rollback()
+                return jsonify({"error": "low_stock_threshold must be non-negative"}), 400
+            fields["low_stock_threshold"] = threshold
+        if "city" in data:
+            fields["city"] = str(data["city"] or "").strip()[:100] or None
+        if "area" in data:
+            fields["area"] = str(data["area"] or "").strip()[:120] or None
+        if not fields:
+            db.rollback()
+            return jsonify({"error": "Provide restock/consume action or fields to update"}), 400
+        fields["updated_at"] = now
+        assignments = ",".join(f"{k}=?" for k in fields)
+        db.execute(f"UPDATE inventory_items SET {assignments} WHERE id=?", (*fields.values(), item_id))
+
+    audit_and_commit(db, user["id"], "inventory_item_updated", "inventory_item", item_id)
+    updated = json_row(db.execute("SELECT * FROM inventory_items WHERE id=?", (item_id,)).fetchone())
+    return jsonify({"item": updated})
+
+
+@app.post("/api/inventory/ai-analysis")
+@role_required("NGO", "HOST")
+def inventory_ai_analysis(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    db = get_db()
+    items = [json_row(r) for r in db.execute("SELECT * FROM inventory_items WHERE provider_id=?", (user["id"],)).fetchall()]
+    movements = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM inventory_movements WHERE provider_id=? ORDER BY created_at DESC LIMIT 200",
+            (user["id"],),
+        ).fetchall()
+    ]
+    return jsonify(analyze_inventory(items, movements))
+
+
+@app.get("/api/resource-requests/incoming")
+@role_required("NGO", "HOST")
+def incoming_resource_requests(user):
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    rows = get_db().execute(
+        """SELECT r.* FROM resource_requests r
+           WHERE r.status IN ('Pending','Allocated')
+             AND (r.provider_id IS NULL OR r.provider_id=?)
+           ORDER BY CASE r.urgency WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+                    r.created_at ASC""",
+        (user["id"],),
+    ).fetchall()
+    result = []
+    for row in rows:
+        item = json_row(row)
+        if item["status"] == "Pending":
+            item.pop("contact", None)
+        result.append(item)
+    return jsonify({"requests": result})
+
+
+@app.post("/api/resource-requests/<int:req_id>/analyze")
+@role_required("NGO", "HOST", "ADMIN")
+def reanalyze_resource_request(user, req_id):
+    denied = require_csrf()
+    if denied:
+        return denied
+    db = get_db()
+    row = db.execute("SELECT * FROM resource_requests WHERE id=?", (req_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Resource request not found"}), 404
+    others = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT id,raw_text,category,city FROM resource_requests WHERE id<>? AND status IN ('Pending','Allocated') ORDER BY created_at DESC LIMIT 25",
+            (req_id,),
+        ).fetchall()
+    ]
+    analysis = analyze_resource_request(row["raw_text"], existing_requests=others)
+    db.execute(
+        """UPDATE resource_requests
+           SET category=?,resource_name=?,quantity=COALESCE(quantity,?),unit=COALESCE(unit,?),
+               urgency=?,confidence=?,duplicate_of_id=?,duplicate_reason=?,updated_at=?
+           WHERE id=?""",
+        (
+            analysis["category"],
+            analysis["resource_name"],
+            analysis["quantity"],
+            analysis["unit"],
+            analysis["urgency"],
+            analysis["confidence"],
+            analysis["duplicate_of_id"],
+            analysis["duplicate_reason"],
+            utcnow(),
+            req_id,
+        ),
+    )
+    audit_and_commit(db, user["id"], "resource_request_ai_analyzed", "resource_request", req_id)
+    updated = json_row(db.execute("SELECT * FROM resource_requests WHERE id=?", (req_id,)).fetchone())
+    return jsonify({"request": updated, "ai": analysis})
+
+
+@app.post("/api/resource-requests/<int:req_id>/<action>")
+@role_required("NGO", "HOST")
+def handle_resource_request(user, req_id, action):
+    denied = require_csrf()
+    if denied:
+        return denied
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    if action not in ("accept", "fulfill", "reject"):
+        return jsonify({"error": "Invalid action"}), 404
+    db = get_db()
+    row = db.execute("SELECT * FROM resource_requests WHERE id=?", (req_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Resource request not found"}), 404
+    status_map = {"accept": "Allocated", "fulfill": "Fulfilled", "reject": "Rejected"}
+    new_status = status_map[action]
+    db.execute(
+        "UPDATE resource_requests SET status=?,provider_id=?,updated_at=? WHERE id=?",
+        (new_status, user["id"], utcnow(), req_id),
+    )
+    audit_and_commit(db, user["id"], f"resource_request_{action}", "resource_request", req_id)
+    return jsonify({"ok": True, "status": new_status})
+
+
+@app.get("/api/allocations")
+@role_required("NGO", "HOST")
+def list_allocations(user):
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    db = get_db()
+    pending_reqs = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM resource_requests WHERE status='Pending' ORDER BY created_at ASC"
+        ).fetchall()
+    ]
+    inventory = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM inventory_items WHERE provider_id=? AND available_quantity > 0",
+            (user["id"],),
+        ).fetchall()
+    ]
+    suggestions = optimize_resource_allocations(pending_reqs, inventory)
+    history = [
+        json_row(r)
+        for r in db.execute(
+            """SELECT a.*, i.name AS item_name, i.unit AS unit, i.available_quantity AS remaining_quantity,
+                      rr.raw_text AS request_text, rr.category AS request_category, rr.city AS request_city,
+                      rr.urgency AS request_urgency, rr.quantity AS requested_quantity
+               FROM resource_allocations a
+               JOIN inventory_items i ON i.id=a.item_id
+               JOIN resource_requests rr ON rr.id=a.request_id
+               WHERE a.provider_id=?
+               ORDER BY a.created_at DESC LIMIT 50""",
+            (user["id"],),
+        ).fetchall()
+    ]
+    return jsonify({
+        "unmatched_requests": pending_reqs,
+        "suggestions": suggestions,
+        "allocations": history,
+    })
+
+
+@app.post("/api/allocations/suggest")
+@role_required("NGO", "HOST")
+def create_allocation_suggestions(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    db = get_db()
+    pending_reqs = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM resource_requests WHERE status='Pending' ORDER BY created_at ASC"
+        ).fetchall()
+    ]
+    inventory = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM inventory_items WHERE provider_id=? AND available_quantity > 0",
+            (user["id"],),
+        ).fetchall()
+    ]
+    suggestions = optimize_resource_allocations(pending_reqs, inventory)
+    now = utcnow()
+    created = []
+    for s in suggestions:
+        existing = db.execute(
+            """SELECT id FROM resource_allocations
+               WHERE request_id=? AND item_id=? AND provider_id=? AND status='Suggested'""",
+            (s["request_id"], s["item_id"], user["id"]),
+        ).fetchone()
+        if existing:
+            continue
+        cur = db.execute(
+            """INSERT INTO resource_allocations(
+                   request_id,item_id,provider_id,suggested_quantity,score,rationale,status,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,'Suggested',?,?)""",
+            (s["request_id"], s["item_id"], user["id"], s["suggested_quantity"], s["score"], s["rationale"], now, now),
+        )
+        created.append(cur.lastrowid)
+    audit_and_commit(db, user["id"], "allocations_suggested", "resource_allocation", created[0] if created else None)
+    return jsonify({"created_count": len(created), "suggestions": suggestions})
+
+
+@app.post("/api/allocations/<int:alloc_id>/<action>")
+@role_required("NGO", "HOST")
+def decide_allocation(user, alloc_id, action):
+    denied = require_csrf()
+    if denied:
+        return denied
+    if not verified_required(user):
+        return jsonify({"error": "Partner verification required"}), 403
+    if action not in ("approve", "reject", "dispatch"):
+        return jsonify({"error": "Invalid allocation action"}), 404
+
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    alloc = db.execute(
+        "SELECT * FROM resource_allocations WHERE id=? AND provider_id=?",
+        (alloc_id, user["id"]),
+    ).fetchone()
+    if not alloc:
+        db.rollback()
+        return jsonify({"error": "Allocation not found"}), 404
+
+    now = utcnow()
+    if action == "approve":
+        if alloc["status"] != "Suggested":
+            db.rollback()
+            return jsonify({"error": "Only suggested allocations can be approved"}), 409
+        data = request.get_json(silent=True) or {}
+        try:
+            qty = int(data.get("approved_quantity", alloc["suggested_quantity"]))
+        except (TypeError, ValueError):
+            db.rollback()
+            return jsonify({"error": "approved_quantity must be an integer"}), 400
+        if qty < 1:
+            db.rollback()
+            return jsonify({"error": "approved_quantity must be at least 1"}), 400
+        updated_item = db.execute(
+            """UPDATE inventory_items
+               SET available_quantity=available_quantity-?,
+                   allocated_quantity=allocated_quantity+?,
+                   updated_at=?
+               WHERE id=? AND available_quantity>=?""",
+            (qty, qty, now, alloc["item_id"], qty),
+        )
+        if updated_item.rowcount != 1:
+            db.rollback()
+            return jsonify({"error": "Insufficient inventory stock for this allocation"}), 409
+        db.execute(
+            """INSERT INTO inventory_movements(item_id,provider_id,movement_type,quantity,note,created_at)
+               VALUES(?,?,'allocate',?,?,?)""",
+            (alloc["item_id"], user["id"], qty, f"Allocation #{alloc_id} approved", now),
+        )
+        db.execute(
+            """UPDATE resource_allocations
+               SET status='Approved',approved_quantity=?,decided_by=?,decided_at=?,updated_at=?
+               WHERE id=?""",
+            (qty, user["id"], now, now, alloc_id),
+        )
+        db.execute(
+            "UPDATE resource_requests SET status='Allocated',provider_id=?,updated_at=? WHERE id=? AND status='Pending'",
+            (user["id"], now, alloc["request_id"]),
+        )
+        new_status = "Approved"
+    elif action == "dispatch":
+        if alloc["status"] != "Approved":
+            db.rollback()
+            return jsonify({"error": "Only approved allocations can be dispatched"}), 409
+        qty = int(alloc["approved_quantity"] or alloc["suggested_quantity"])
+        db.execute(
+            """UPDATE inventory_items
+               SET allocated_quantity=CASE WHEN allocated_quantity>=? THEN allocated_quantity-? ELSE 0 END,
+                   consumed_quantity=consumed_quantity+?,
+                   updated_at=?
+               WHERE id=?""",
+            (qty, qty, qty, now, alloc["item_id"]),
+        )
+        db.execute(
+            "UPDATE resource_allocations SET status='Dispatched',updated_at=? WHERE id=?",
+            (now, alloc_id),
+        )
+        db.execute(
+            "UPDATE resource_requests SET status='Fulfilled',updated_at=? WHERE id=?",
+            (now, alloc["request_id"]),
+        )
+        new_status = "Dispatched"
+    else:
+        if alloc["status"] != "Suggested":
+            db.rollback()
+            return jsonify({"error": "Only suggested allocations can be rejected"}), 409
+        db.execute(
+            "UPDATE resource_allocations SET status='Rejected',decided_by=?,decided_at=?,updated_at=? WHERE id=?",
+            (user["id"], now, now, alloc_id),
+        )
+        new_status = "Rejected"
+
+    audit_and_commit(db, user["id"], f"allocation_{action}d", "resource_allocation", alloc_id)
+    return jsonify({"ok": True, "status": new_status})
+
+
+@app.get("/api/provider/capacity-analysis")
+@role_required("NGO", "HOST")
+def provider_capacity_analysis(user):
+    db = get_db()
+    if user["role"] == "NGO":
+        shelters = [json_row(r) for r in db.execute("SELECT * FROM shelters WHERE ngo_id=?", (user["id"],)).fetchall()]
+        accommodations = []
+        services = [json_row(r) for r in db.execute("SELECT * FROM services WHERE ngo_id=?", (user["id"],)).fetchall()]
+        pending = [
+            json_row(r)
+            for r in db.execute(
+                """SELECT hr.* FROM help_requests hr JOIN shelters s ON s.id=hr.shelter_id
+                   WHERE s.ngo_id=? AND hr.status='Pending'""",
+                (user["id"],),
+            ).fetchall()
+        ]
+    else:
+        shelters = []
+        accommodations = [json_row(r) for r in db.execute("SELECT * FROM accommodations WHERE host_id=?", (user["id"],)).fetchall()]
+        services = []
+        pending = [
+            json_row(r)
+            for r in db.execute(
+                """SELECT hr.* FROM help_requests hr JOIN accommodations a ON a.id=hr.accommodation_id
+                   WHERE a.host_id=? AND hr.status='Pending'""",
+                (user["id"],),
+            ).fetchall()
+        ]
+    return jsonify(analyze_provider_capacity(shelters, accommodations, services, pending))
+
+
+@app.post("/api/provider/intake-referral")
+@role_required("NGO", "HOST")
+def provider_intake_referral(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    intake_text = str(data.get("intake_text") or "").strip()[:800]
+    if not intake_text:
+        return jsonify({"error": "Provide a civilian intake summary"}), 400
+    db = get_db()
+    shelters, accommodations, services, _alerts = _fetch_public_listings_snapshot(db)
+    return jsonify(refer_civilian_to_facilities(intake_text, shelters, accommodations, services))
+
+
+@app.get("/api/verification/documents")
+@role_required("HOST", "NGO")
+def get_my_verification_documents(user):
+    db = get_db()
+    docs = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM partner_verification_documents WHERE user_id=? ORDER BY created_at DESC",
+            (user["id"],),
+        ).fetchall()
+    ]
+    return jsonify({"documents": docs, "ai_analysis": analyze_verification_documents(json_row(user), docs)})
+
+
+@app.post("/api/verification/documents")
+@role_required("HOST", "NGO")
+def submit_verification_document(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    doc_type = str(data.get("document_type") or "Registration Certificate").strip()[:80]
+    doc_name = str(data.get("document_name") or "registration-document.txt").strip()[:120]
+    doc_text = str(data.get("document_text") or "").strip()[:5000]
+    reg_num = str(data.get("submitted_reg_number") or "").strip()[:60] or None
+    address = str(data.get("submitted_address") or "").strip()[:300] or None
+    if not doc_text:
+        return jsonify({"error": "Document text or registration summary is required"}), 400
+    db = get_db()
+    now = utcnow()
+    cur = db.execute(
+        """INSERT INTO partner_verification_documents(
+               user_id,document_type,document_name,document_text,submitted_reg_number,submitted_address,created_at,updated_at
+           ) VALUES(?,?,?,?,?,?,?,?)""",
+        (user["id"], doc_type, doc_name, doc_text, reg_num, address, now, now),
+    )
+    docs = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM partner_verification_documents WHERE user_id=? ORDER BY created_at DESC",
+            (user["id"],),
+        ).fetchall()
+    ]
+    analysis = analyze_verification_documents(json_row(user), docs)
+    db.execute(
+        "UPDATE partner_verification_documents SET ai_summary_json=? WHERE id=?",
+        (json.dumps(analysis), cur.lastrowid),
+    )
+    audit_and_commit(db, user["id"], "verification_document_submitted", "user", user["id"])
+    return jsonify({"id": cur.lastrowid, "ai_analysis": analysis}), 201
+
+
+@app.get("/api/admin/verifications/<int:user_id>/ai-summary")
+@role_required("ADMIN")
+def admin_verification_ai_summary(user, user_id):
+    db = get_db()
+    partner = db.execute(
+        "SELECT id,name,email,role,verified,verification_status,created_at FROM users WHERE id=? AND role IN ('HOST','NGO')",
+        (user_id,),
+    ).fetchone()
+    if not partner:
+        return jsonify({"error": "Partner not found"}), 404
+    docs = [
+        json_row(r)
+        for r in db.execute(
+            "SELECT * FROM partner_verification_documents WHERE user_id=? ORDER BY created_at DESC",
+            (user_id,),
+        ).fetchall()
+    ]
+    return jsonify(analyze_verification_documents(json_row(partner), docs))
+
+
+@app.get("/api/admin/intelligence")
+@role_required("ADMIN")
+def admin_request_intelligence(user):
+    db = get_db()
+    help_reqs = [json_row(r) for r in db.execute("SELECT * FROM help_requests ORDER BY created_at DESC LIMIT 250").fetchall()]
+    res_reqs = [json_row(r) for r in db.execute("SELECT * FROM resource_requests ORDER BY created_at DESC LIMIT 250").fetchall()]
+    inventory = [json_row(r) for r in db.execute("SELECT * FROM inventory_items").fetchall()]
+    return jsonify(build_request_intelligence(help_reqs, res_reqs, inventory))
+
+
+@app.get("/api/admin/anomalies")
+@role_required("ADMIN")
+def admin_anomalies(user):
+    db = get_db()
+    sos_rows = [json_row(r) for r in db.execute("SELECT id,status,location_text,created_at FROM help_requests WHERE is_sos=1").fetchall()]
+    res_reqs = [json_row(r) for r in db.execute("SELECT id,category,status,created_at FROM resource_requests").fetchall()]
+    shelters = [json_row(r) for r in db.execute("SELECT id,name,city,beds_available,verified,blocked,closed FROM shelters").fetchall()]
+    accommodations = [json_row(r) for r in db.execute("SELECT id,city,area,rooms,rooms_available,verified,blocked,closed FROM accommodations").fetchall()]
+    partners = [json_row(r) for r in db.execute("SELECT id,name,role,verified,blocked,created_at FROM users WHERE role IN ('NGO','HOST')").fetchall()]
+    inventory = [json_row(r) for r in db.execute("SELECT id,provider_id,name,available_quantity,unit,low_stock_threshold,updated_at FROM inventory_items").fetchall()]
+    return jsonify(detect_anomalies(sos_rows, res_reqs, shelters, accommodations, partners, inventory))
+
+
+@app.post("/api/admin/assistant")
+@role_required("ADMIN")
+def admin_assistant(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    question = str(data.get("question") or "").strip()[:500]
+    if not question:
+        return jsonify({"error": "Enter a question for the Admin Assistant"}), 400
+    db = get_db()
+    context = {
+        "shelters": [json_row(r) for r in db.execute("SELECT id,name,city,area,beds_available,verified,blocked,closed FROM shelters").fetchall()],
+        "sos_rows": [json_row(r) for r in db.execute("SELECT id,status,ai_category,location_text,created_at FROM help_requests WHERE is_sos=1 ORDER BY created_at DESC LIMIT 100").fetchall()],
+        "resource_requests": [json_row(r) for r in db.execute("SELECT id,category,quantity,city,area,urgency,status,created_at FROM resource_requests ORDER BY created_at DESC LIMIT 200").fetchall()],
+        "help_requests": [json_row(r) for r in db.execute("SELECT id,type,status,is_sos,location_text,created_at FROM help_requests ORDER BY created_at DESC LIMIT 200").fetchall()],
+        "partners": [json_row(r) for r in db.execute("SELECT id,name,role,verified,blocked,created_at FROM users WHERE role IN ('NGO','HOST')").fetchall()],
+        "inventory_items": [json_row(r) for r in db.execute("SELECT id,provider_id,name,category,available_quantity,updated_at FROM inventory_items").fetchall()],
+    }
+    result = answer_admin_question(question, context)
+    audit_and_commit(db, user["id"], "admin_assistant_queried", "admin_assistant", None)
+    return jsonify(result)
+
+
+@app.post("/api/admin/reports/generate")
+@role_required("ADMIN")
+def admin_generate_report(user):
+    denied = require_csrf()
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    date_range = str(data.get("date_range") or "daily").strip().lower()
+    if date_range not in ("daily", "weekly", "custom"):
+        date_range = "daily"
+    report_type = str(data.get("report_type") or "Summary").strip()[:60]
+    start_date = str(data.get("start_date") or "").strip()[:20] or None
+    end_date = str(data.get("end_date") or "").strip()[:20] or None
+    db = get_db()
+    snapshot = {
+        "help_requests": [json_row(r) for r in db.execute("SELECT id,type,status,is_sos,location_text,ai_category,ai_urgency,ai_duplicate_of,created_at FROM help_requests").fetchall()],
+        "resource_requests": [json_row(r) for r in db.execute("SELECT id,category,quantity,city,area,urgency,duplicate_of_id,status,created_at FROM resource_requests").fetchall()],
+        "allocations": [json_row(r) for r in db.execute("SELECT id,status,suggested_quantity,approved_quantity,created_at FROM resource_allocations").fetchall()],
+        "inventory_items": [json_row(r) for r in db.execute("SELECT id,name,category,available_quantity FROM inventory_items").fetchall()],
+    }
+    report = generate_admin_report(date_range, report_type, start_date, end_date, snapshot)
+    audit_and_commit(db, user["id"], "admin_report_generated", "report", None, report_type)
+    return jsonify(report)
 
 
 if __name__ == "__main__":

@@ -344,8 +344,8 @@ Set local environment variables in your shell or a private, untracked local file
 
 - **Neon/PostgreSQL:** Provision and configure the database separately. PostgreSQL integration tests use the disposable local PostgreSQL service, never a production or Neon database.
 - **Render/Vercel:** Service creation, domains, environment variables, CORS allowlists, and deployments must be configured and verified in the provider dashboards. This repository does not include deployment manifests or change provider settings.
-- **SMS/TextBee:** The backend has a provider-neutral emergency-notification adapter, but no TextBee integration or production SMS credentials are configured. The default provider is disabled; the development mock does not contact anyone.
-- **AI providers:** No AI provider or AI-backed workflow is implemented/configured in this repository.
+- **SMS/TextBee:** `POST /api/sms/incoming` parses structured (`SHELTER 04`, `FOOD 04`, `FIRSTAID ...`, `ALERTS`, `SOS`) and free-text SMS commands (with optional `WARBRIDGE_TEXTBEE_WEBHOOK_SECRET` verification). Outbound telecom SMS delivery requires external provider credentials in the backend environment.
+- **AI providers:** Built-in NLP, statistical, and constrained-allocation AI workflows run out of the box (`WARBRIDGE_AI_PROVIDER=auto`, falling back to `local`), and automatically use Gemini (`GEMINI_API_KEY`) or OpenAI (`OPENAI_API_KEY`) when configured in the backend environment. Never place AI API keys in `VITE_*` variables or source control.
 - **Production credentials and operations:** Set private database URLs, `SECRET_KEY`, provider credentials, monitoring, backups, and response procedures through the appropriate private systems. Never place secrets in `VITE_*` variables or source control.
 
 ## Demo and deployment checklists

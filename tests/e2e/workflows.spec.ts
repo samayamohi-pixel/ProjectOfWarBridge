@@ -158,47 +158,61 @@ test('matches registration password rules and supports password visibility', asy
   await expect(page.getByRole('button', { name: 'Hide password' })).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('distinguishes implemented capabilities from planned integrations', async ({ page }) => {
+test('distinguishes implemented AI capabilities from planned telecom integrations', async ({ page }) => {
   const capabilities = page.getByRole('region', { name: 'Current capabilities and planned integrations' })
   await expect(capabilities.getByRole('heading', { name: 'Available now' })).toBeVisible()
   await expect(capabilities).toContainText('SOS submission and privacy-controlled claim and escalation workflows')
+  await expect(capabilities).toContainText('Physical inventory management, AI depletion risk analysis, and resource allocation')
   await expect(capabilities.getByRole('heading', { name: 'Planned / not yet connected' })).toBeVisible()
-  await expect(capabilities).toContainText('Physical inventory management and resource allocation')
-  await expect(capabilities).toContainText('TextBee/SMS notifications')
+  await expect(capabilities).toContainText('Live TextBee Android telecom credentials')
 })
 
-test('provides honest Resource Provider inventory and matching workspaces', async ({ page }) => {
+test('supports civilian AI resource finder, first-aid guidance, and SMS command assistant', async ({ page }) => {
+  await page.getByRole('button', { name: 'First-aid guidance', exact: true }).click()
+  await page.getByLabel('Describe the situation').fill('boiling water burn on arm')
+  await page.getByRole('button', { name: 'Get first-aid instructions', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Thermal Burns & Scalds')
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+
+  await page.getByRole('button', { name: 'SMS assistant', exact: true }).click()
+  await page.getByLabel('SMS message').fill('FOOD 04 Jaipur urgent')
+  await page.getByRole('button', { name: 'Process SMS command', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('SMS reply preview')
+  await page.getByRole('button', { name: 'Close dialog' }).click()
+})
+
+test('provides live Resource Provider inventory AI, matching, and request workspaces', async ({ page }) => {
   await register(page, 'Resource Provider Hub', 'NGO')
   await page.getByRole('button', { name: 'Inventory', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible()
-  await expect(page.getByText('No inventory data available yet.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add resource' })).toBeDisabled()
+  await expect(page.getByText('AI Inventory Connected')).toBeVisible()
   await expect(page.getByRole('columnheader', { name: 'Available quantity' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Inventory AI assistance' })).toBeVisible()
+  await page.getByRole('button', { name: 'Run analysis', exact: true }).click()
+  await expect(page.getByText('No immediate stockout risks detected.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Matching & Allocation', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Matching & Allocation', exact: true })).toBeVisible()
-  await expect(page.getByText('Matching and allocation backend integration required.')).toBeVisible()
-  await expect(page.getByText('There are no matching, allocation or inventory APIs. This screen does not calculate suggestions or create allocations.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Generate AI suggestions', exact: true })).toBeDisabled()
 
   await page.getByRole('button', { name: 'Incoming Requests', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Incoming Requests', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Partner management workspace' })).toBeHidden()
 })
 
-test('provides honest administrator intelligence, anomaly, assistant, and report states', async ({ page }) => {
+test('provides live administrator intelligence, anomaly, assistant, verification AI, and report tools', async ({ page }) => {
   await signIn(page, 'Trust & Safety', 'Administrator', process.env.WARBRIDGE_E2E_ADMIN_EMAIL!, 'Admin Panel')
   await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Anomaly Detection', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'No anomaly detection data available.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run scan', exact: true })).toBeVisible()
   await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Admin Assistant', exact: true }).click()
-  await expect(page.getByText('Database assistant integration required.')).toBeVisible()
-  await expect(page.getByText('Which areas have the highest demand for food?')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Send question' })).toBeDisabled()
+  await expect(page.getByText('Read-only AI Assistant')).toBeVisible()
+  await page.getByRole('button', { name: 'Which areas have the highest demand for food?', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Assistant answer', exact: true })).toBeVisible()
   await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Reports', exact: true }).click()
-  await expect(page.getByText('Report generation requires backend integration.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Generate report' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Generate report', exact: true }).click()
+  await expect(page.locator('.report-markdown-preview')).toContainText('# WarBridge Summary Report')
   await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Organisation Verification', exact: true }).click()
-  await expect(page.getByText('AI document verification is not connected.')).toBeVisible()
+  await expect(page.getByText('AI-assisted document verification ready.')).toBeVisible()
 })
 
 test('runs NGO shelter and service publishing, moderation, request, and rating workflows', async ({ page }) => {
