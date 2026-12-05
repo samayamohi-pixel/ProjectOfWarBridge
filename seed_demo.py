@@ -21,7 +21,7 @@ def seed_demo_data():
     if APP_ENV != "development":
         raise SystemExit("Demo data can only be seeded when WARBRIDGE_ENV=development.")
 
-    from app import app, get_db, init_db, utcnow
+    from app import app, get_db, init_db, seed_ai_showcase_data, utcnow
 
     with app.app_context():
         init_db()
@@ -161,6 +161,7 @@ def seed_demo_data():
                    VALUES(?, 'demo_data_seeded', 'system', NULL, ?, ?)""",
                 (admin_id, "Local demonstration records created.", now),
             )
+            seed_ai_showcase_data(db, include_extra_records=False, actor_id=admin_id, seed_all_partners=True)
             db.execute("INSERT INTO demo_seed(id,seeded_at) VALUES(1,?)", (now,))
             db.commit()
         finally:

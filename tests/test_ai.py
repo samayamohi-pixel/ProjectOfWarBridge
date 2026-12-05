@@ -399,6 +399,49 @@ class WarBridgeAiIntegrationTests(unittest.TestCase):
         self.assertEqual(logs_resp.status_code, 200)
         self.assertGreaterEqual(len(logs_resp.get_json()["logs"]), 1)
 
+    def test_sample_ai_data_endpoint_populates_ml_analysis_workflows(self):
+        displaced_id = self.create_user("DISPLACED")
+        self.authenticate(displaced_id)
+        self.assertEqual(self.client.post("/api/ai/sample-data", headers=self.csrf, json={}).status_code, 403)
+
+        unverified_host_id = self.create_user("HOST", verified=False)
+        self.authenticate(unverified_host_id)
+        self.assertEqual(self.client.post("/api/ai/sample-data", headers=self.csrf, json={}).status_code, 403)
+
+        ngo_id = self.create_user("NGO", verified=True)
+        self.authenticate(ngo_id)
+        partner_seed = self.client.post("/api/ai/sample-data", headers=self.csrf, json={})
+        self.assertEqual(partner_seed.status_code, 200)
+        self.assertEqual(partner_seed.get_json()["added_inventory"], 6)
+
+        # Idempotent for partner if inventory already exists
+        partner_seed_again = self.client.post("/api/ai/sample-data", headers=self.csrf, json={})
+        self.assertEqual(partner_seed_again.status_code, 200)
+        self.assertEqual(partner_seed_again.get_json()["added_inventory"], 0)
+
+        inv_ai = self.client.post("/api/inventory/ai-analysis", headers=self.csrf, json={})
+        self.assertEqual(inv_ai.status_code, 200)
+        inv_json = inv_ai.get_json()
+        self.assertGreaterEqual(len(inv_json["low_stock_risks"]), 3)
+        self.assertGreaterEqual(len(inv_json["replenishment_needs"]), 3)
+
+        alloc_resp = self.client.get("/api/allocations")
+        self.assertEqual(alloc_resp.status_code, 200)
+        self.assertGreaterEqual(len(alloc_resp.get_json()["allocations"]), 1)
+
+        admin_id = self.create_user("ADMIN", verified=True)
+        self.authenticate(admin_id)
+        admin_seed = self.client.post("/api/ai/sample-data", headers=self.csrf, json={})
+        self.assertEqual(admin_seed.status_code, 200)
+
+        intel = self.client.get("/api/admin/intelligence").get_json()
+        self.assertGreaterEqual(len(intel["supply_demand_gaps"]), 1)
+        self.assertGreaterEqual(len(intel["duplicate_candidates"]), 1)
+
+        anomalies = self.client.get("/api/admin/anomalies").get_json()
+        self.assertGreaterEqual(len(anomalies["anomalies"]), 3)
+
+
 
 
 if __name__ == "__main__":

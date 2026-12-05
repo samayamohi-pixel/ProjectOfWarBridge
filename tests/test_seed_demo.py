@@ -58,6 +58,12 @@ class DemoSeedTests(unittest.TestCase):
                     db.execute("SELECT COUNT(*) FROM help_requests WHERE is_sos=1 AND status='Pending'").fetchone()[0],
                     1,
                 )
+                self.assertGreaterEqual(db.execute("SELECT COUNT(*) FROM inventory_items").fetchone()[0], 6)
+                self.assertGreater(db.execute("SELECT COUNT(*) FROM inventory_movements").fetchone()[0], 0)
+                self.assertGreaterEqual(db.execute("SELECT COUNT(*) FROM resource_requests").fetchone()[0], 8)
+                self.assertGreater(db.execute("SELECT COUNT(*) FROM resource_allocations").fetchone()[0], 0)
+                self.assertGreater(db.execute("SELECT COUNT(*) FROM partner_verification_documents").fetchone()[0], 0)
+                self.assertGreaterEqual(db.execute("SELECT COUNT(*) FROM missed_call_logs").fetchone()[0], 3)
             finally:
                 db.close()
 

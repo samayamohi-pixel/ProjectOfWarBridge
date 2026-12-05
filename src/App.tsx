@@ -453,6 +453,7 @@ export default function App() {
   const [missedCallTopic, setMissedCallTopic] = useState('shelters')
   const [missedCallResult, setMissedCallResult] = useState<{ id: number; caller_phone: string; topic: string; callback_message: string; transport: string } | null>(null)
   const [missedCallBusy, setMissedCallBusy] = useState(false)
+  const [sampleDataBusy, setSampleDataBusy] = useState(false)
   const [alertsSummary, setAlertsSummary] = useState<AlertsSummaryResult | null>(null)
   const [simplifiedText, setSimplifiedText] = useState('')
   const [offlinePackSavedAt, setOfflinePackSavedAt] = useState<string | null>(() => {
@@ -1072,6 +1073,19 @@ export default function App() {
       })
       .catch(error => notify(error instanceof Error ? error.message : 'Could not generate suggestions.'))
   }
+  const loadSampleAiData = () => {
+    setSampleDataBusy(true)
+    void api.post<{ ok: boolean; added_inventory: number; message: string }>('/api/ai/sample-data', {})
+      .then(result => {
+        notify(result.message || 'Sample AI and ML training/analysis data is ready in your workspace.')
+        if (authUser) {
+          loadRoleData(authUser)
+          if (authUser.role === 'ADMIN') loadAdminAnalytics()
+        }
+      })
+      .catch(error => notify(error instanceof Error ? error.message : 'Could not load sample AI dataset.'))
+      .finally(() => setSampleDataBusy(false))
+  }
   const decideAllocation = (id: number, action: 'approve' | 'reject' | 'dispatch') => {
     void api.post(`/api/allocations/${id}/${action}`, {})
       .then(() => {
@@ -1603,7 +1617,7 @@ export default function App() {
     )
     if (providerSection === 'Inventory') {
       return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
-        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Inventory")}</h2><p>{t("Manage available stock levels, record consumption, and run AI-assisted depletion and replenishment analysis.")}</p></div><span className="verified-tag">{t("AI Inventory Connected")}</span></div>
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Inventory")}</h2><p>{t("Manage available stock levels, record consumption, and run AI-assisted depletion and replenishment analysis.")}</p></div><div className="button-row"><button type="button" className="outline-button" disabled={!authUser?.verified || sampleDataBusy} onClick={loadSampleAiData}>{sampleDataBusy ? t("Loading sample data...") : t("Load sample AI data")}</button><span className="verified-tag">{t("AI Inventory Connected")}</span></div></div>
         <form className="surface post-alert ai-form-grid" onSubmit={addInventoryItem}>
           <h3>{t("Add inventory resource")}</h3>
           <div className="inventory-toolbar">
@@ -1643,7 +1657,7 @@ export default function App() {
     }
     if (providerSection === 'Matching & Allocation') {
       return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
-        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Matching & Allocation")}</h2><p>{t("AI-assisted priority matching between civilian resource requests and your inventory. Coordinator approval is required before allocating stock.")}</p></div><button className="primary" type="button" disabled={!authUser?.verified} onClick={generateAllocationSuggestions}>{t("Generate AI suggestions")}</button></div>
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Matching & Allocation")}</h2><p>{t("AI-assisted priority matching between civilian resource requests and your inventory. Coordinator approval is required before allocating stock.")}</p></div><div className="button-row"><button type="button" className="outline-button" disabled={!authUser?.verified || sampleDataBusy} onClick={loadSampleAiData}>{sampleDataBusy ? t("Loading sample data...") : t("Load sample AI data")}</button><button className="primary" type="button" disabled={!authUser?.verified} onClick={generateAllocationSuggestions}>{t("Generate AI suggestions")}</button></div></div>
         <div className="integration-card-grid">
           <article className="integration-card"><h3>{t("Unmatched requests")}</h3><strong className="integration-metric">{formatNumber(allocationData.unmatched_requests.length)}</strong><p>{t("Pending civilian resource requests awaiting allocation.")}</p></article>
           <article className="integration-card"><h3>{t("Live AI matches")}</h3><strong className="integration-metric">{formatNumber(allocationData.suggestions.length)}</strong><p>{t("Priority-weighted recommendations based on urgency, location, and available stock.")}</p></article>
@@ -1796,7 +1810,7 @@ export default function App() {
     }
     if (adminSection === 'Request Intelligence' || adminSection === 'Demand Monitoring') {
       const analytics = adminAnalytics.status === 'ready' || adminAnalytics.status === 'empty' ? adminAnalytics.data : null
-      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t(adminSection)}</h2><p>{t("AI-categorized request demand by area, urgency breakdown, duplicate flags, and live supply-demand gaps.")}</p></div><button className="outline-button" disabled={adminAnalytics.status === 'loading'} onClick={() => { loadAdminAnalytics(); if (authUser) loadRoleData(authUser) }}>{t("Refresh")}</button></div>{adminAnalytics.status === 'error' || adminAnalytics.status === 'unauthorized' ? renderAdminAnalytics() : !analytics ? <p className="empty-state" role="status">{t("Loading platform analytics…")}</p> : <div className="integration-card-grid">{[['Pending requests', analytics.requests.active_by_status.pending], ['Accepted requests', analytics.requests.active_by_status.accepted], ['Unresolved SOS', analytics.sos.unresolved], ['Available shelter beds', analytics.listings.available_shelter_beds], ['Available accommodation rooms', analytics.listings.available_accommodation_rooms]].map(([label, value]) => <article className="integration-card" key={label}><h3>{t(String(label))}</h3><strong className="integration-metric">{formatNumber(Number(value))}</strong></article>)}</div>}
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t(adminSection)}</h2><p>{t("AI-categorized request demand by area, urgency breakdown, duplicate flags, and live supply-demand gaps.")}</p></div><div className="button-row"><button type="button" className="outline-button" disabled={sampleDataBusy} onClick={loadSampleAiData}>{sampleDataBusy ? t("Loading sample data...") : t("Load sample AI data")}</button><button className="outline-button" disabled={adminAnalytics.status === 'loading'} onClick={() => { loadAdminAnalytics(); if (authUser) loadRoleData(authUser) }}>{t("Refresh")}</button></div></div>{adminAnalytics.status === 'error' || adminAnalytics.status === 'unauthorized' ? renderAdminAnalytics() : !analytics ? <p className="empty-state" role="status">{t("Loading platform analytics…")}</p> : <div className="integration-card-grid">{[['Pending requests', analytics.requests.active_by_status.pending], ['Accepted requests', analytics.requests.active_by_status.accepted], ['Unresolved SOS', analytics.sos.unresolved], ['Available shelter beds', analytics.listings.available_shelter_beds], ['Available accommodation rooms', analytics.listings.available_accommodation_rooms]].map(([label, value]) => <article className="integration-card" key={label}><h3>{t(String(label))}</h3><strong className="integration-metric">{formatNumber(Number(value))}</strong></article>)}</div>}
       {adminIntelligence && <div className="integration-card-grid">
         <article className="integration-card"><h3>{t("Demand by area")}</h3>{adminIntelligence.by_area.length ? adminIntelligence.by_area.map(a => <p key={a.area}>{a.area}{': '}<strong>{formatNumber(a.count)}</strong></p>) : <p>{t("No active area clusters yet.")}</p>}</article>
         <article className="integration-card"><h3>{t("Requests by category")}</h3>{Object.keys(adminIntelligence.by_category).length ? Object.entries(adminIntelligence.by_category).map(([cat, count]) => <p key={cat}>{cat}{': '}<strong>{formatNumber(count)}</strong></p>) : <p>{t("No categorized requests yet.")}</p>}</article>
@@ -1805,7 +1819,7 @@ export default function App() {
       </div>}</section>
     }
     if (adminSection === 'Anomaly Detection') {
-      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Anomaly Detection")}</h2><p>{adminAnomalies ? adminAnomalies.summary : t("Statistical threshold monitoring across SOS spikes, demand surges, capacity drops, and stale partner updates.")}</p></div><button className="outline-button" type="button" onClick={() => authUser && loadRoleData(authUser)}>{t("Run scan")}</button></div>
+      return <section className="admin-workspace-page" aria-labelledby="admin-page-title"><div className="workspace-page-heading"><div><span className="section-kicker">{t("Trust & Safety")}</span><h2 id="admin-page-title">{t("Anomaly Detection")}</h2><p>{adminAnomalies ? adminAnomalies.summary : t("Statistical threshold monitoring across SOS spikes, demand surges, capacity drops, and stale partner updates.")}</p></div><div className="button-row"><button type="button" className="outline-button" disabled={sampleDataBusy} onClick={loadSampleAiData}>{sampleDataBusy ? t("Loading sample data...") : t("Load sample AI data")}</button><button className="outline-button" type="button" onClick={() => authUser && loadRoleData(authUser)}>{t("Run scan")}</button></div></div>
       {adminAnomalies && adminAnomalies.anomalies.length ? adminAnomalies.anomalies.map((anomaly, index) => <article className="listing" key={`${anomaly.type}-${index}`}><span className={anomaly.severity === 'critical' || anomaly.severity === 'high' ? 'pending-tag' : 'verified-tag'}>{t(anomaly.severity)}</span><h3>{anomaly.title}</h3><p>{anomaly.detail}</p></article>) : <div className="integration-notice"><Icon name="shield"/><div><strong>{t("No active anomaly signals detected.")}</strong><p>{t("All monitored SOS volume, demand, capacity, and partner freshness checks are currently within normal thresholds.")}</p></div></div>}</section>
     }
     if (adminSection === 'Admin Assistant') {
