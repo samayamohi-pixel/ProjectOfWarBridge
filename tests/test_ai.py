@@ -307,6 +307,99 @@ class WarBridgeAiIntegrationTests(unittest.TestCase):
         inv_resp = cookieless.get("/api/inventory", headers={"Authorization": f"Bearer {bearer}"})
         self.assertEqual(inv_resp.status_code, 200)
 
+    def test_service_provider_type_persistence_service_publishing_and_missed_call_api(self):
+        # Register a Service Provider (HOST) with explicit provider_type
+        reg = self.client.post(
+            "/api/auth/register",
+            headers=self.csrf,
+            json={
+                "name": f"City Medical Centre {uuid.uuid4().hex[:6]}",
+                "email": f"smc-{uuid.uuid4().hex[:6]}@example.test",
+                "password": "ValidPassword123!",
+                "role": "HOST",
+                "provider_type": "Hospital / Medical Organisation",
+            },
+        )
+        self.assertEqual(reg.status_code, 200)
+        host_user = reg.get_json()["user"]
+        self.assertEqual(host_user["role"], "HOST")
+        self.assertEqual(host_user["provider_type"], "Hospital / Medical Organisation")
+        host_id = host_user["id"]
+
+        # Verify HOST via admin
+        admin_id = self.create_user("ADMIN", verified=True)
+        self.authenticate(admin_id)
+        verify_resp = self.client.post(
+            f"/api/admin/users/{host_id}/verify",
+            headers=self.csrf,
+            json={},
+        )
+        self.assertEqual(verify_resp.status_code, 200)
+
+        # Authenticate as HOST and create/manage a service listing
+        self.authenticate(host_id)
+        me_resp = self.client.get("/api/auth/me")
+        self.assertEqual(me_resp.get_json()["user"]["provider_type"], "Hospital / Medical Organisation")
+
+        svc_resp = self.client.post(
+            "/api/services",
+            headers=self.csrf,
+            json={
+                "name": "Mobile Trauma Clinic",
+                "category": "Medical",
+                "city": "Jaipur",
+                "opening_hours": "24 hours",
+                "contact": "9876543210",
+                "address": "MI Road, Jaipur",
+            },
+        )
+        self.assertEqual(svc_resp.status_code, 201)
+        svc_id = svc_resp.get_json()["id"]
+
+        upd_resp = self.client.patch(
+            f"/api/listings/service/{svc_id}",
+            headers=self.csrf,
+            json={
+                "name": "Mobile Trauma Clinic Updated",
+                "category": "Healthcare",
+                "city": "Jaipur",
+                "opening_hours": "08:00-22:00",
+                "contact": "9876543210",
+                "address": "MI Road, Jaipur",
+            },
+        )
+        self.assertEqual(upd_resp.status_code, 200)
+
+        close_resp = self.client.post(
+            f"/api/listings/service/{svc_id}/close",
+            headers=self.csrf,
+            json={},
+        )
+        self.assertEqual(close_resp.status_code, 200)
+
+        # Missed-call incoming lookup (with city & topic)
+        mc_resp = self.client.post(
+            "/api/missed-call/incoming",
+            headers=self.csrf,
+            json={
+                "phone": "9988776655",
+                "city": "Jaipur",
+                "topic": "medical",
+            },
+        )
+        self.assertEqual(mc_resp.status_code, 201)
+        mc_json = mc_resp.get_json()
+        self.assertEqual(mc_json["topic"], "medical")
+        self.assertIn("WarBridge Missed-Call Info", mc_json["callback_message"])
+
+        # Non-NGO/Admin cannot read missed-call logs
+        self.assertEqual(self.client.get("/api/missed-call/logs").status_code, 403)
+        self.authenticate(admin_id)
+        logs_resp = self.client.get("/api/missed-call/logs")
+        self.assertEqual(logs_resp.status_code, 200)
+        self.assertGreaterEqual(len(logs_resp.get_json()["logs"]), 1)
+
+
 
 if __name__ == "__main__":
     unittest.main()

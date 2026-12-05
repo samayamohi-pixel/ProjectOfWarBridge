@@ -19,6 +19,7 @@ TABLES = (
     "resource_requests",
     "resource_allocations",
     "partner_verification_documents",
+    "missed_call_logs",
     "reports",
     "ratings",
     "audit_log",

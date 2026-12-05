@@ -99,6 +99,7 @@ class Database:
         "resource_requests",
         "resource_allocations",
         "partner_verification_documents",
+        "missed_call_logs",
     }
 
     def __init__(self, connection, dialect, pool=None):
@@ -131,6 +132,7 @@ class Database:
                        help_requests, reports, ratings, audit_log, rate_limit_events,
                        emergency_notifications, inventory_items, inventory_movements,
                        resource_requests, resource_allocations, partner_verification_documents,
+                       missed_call_logs,
                        schema_migrations IN SHARE ROW EXCLUSIVE MODE"""
                 )
             except psycopg.Error as error:

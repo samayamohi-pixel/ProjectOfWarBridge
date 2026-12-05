@@ -25,7 +25,7 @@ async function register(page: Page, _hub: string, roleName: string) {
   const registrationAction = roleName === 'NGO'
     ? 'Register as a resource provider'
     : roleName === 'Host'
-      ? 'Register as an accommodation provider'
+      ? 'Register as a Service Provider'
       : 'Register for support'
   await page.locator('.audience-card').filter({ hasText: audience }).getByRole('button', { name: registrationAction, exact: true }).click()
   if (roleName === 'Host') {
@@ -38,7 +38,6 @@ async function register(page: Page, _hub: string, roleName: string) {
       'Relief Volunteer',
       'Local Supplier',
     ])
-    await expect(page.getByText('Provider type selection is for this interface only and is not saved or sent to the backend.')).toBeVisible()
   }
   await page.getByLabel(roleName === 'NGO' ? 'Resource Provider name or email' : roleName === 'Host' ? 'Service Provider name or email' : 'Name or email').fill(name)
   await page.getByLabel('Contact email').fill(email)
@@ -47,7 +46,11 @@ async function register(page: Page, _hub: string, roleName: string) {
   await page.getByRole('button', { name: 'Create account' }).click()
   const payload = (await registrationRequest).postDataJSON() as Record<string, unknown>
   expect(payload.role).toBe(roleName === 'NGO' ? 'NGO' : roleName === 'Host' ? 'HOST' : 'DISPLACED')
-  expect(payload).not.toHaveProperty('provider_type')
+  if (roleName === 'Host') {
+    expect(payload.provider_type).toBe('Accommodation Provider')
+  } else {
+    expect(payload).not.toHaveProperty('provider_type')
+  }
   await expect(page.getByRole('heading', { name: roleName === 'NGO' ? 'Resource Provider Dashboard' : roleName === 'Host' ? 'Service Provider Hub' : 'Welcome back!' })).toBeVisible()
   return { name, email }
 }
@@ -163,6 +166,8 @@ test('distinguishes implemented AI capabilities from planned telecom integration
   await expect(capabilities.getByRole('heading', { name: 'Available now' })).toBeVisible()
   await expect(capabilities).toContainText('SOS submission and privacy-controlled claim and escalation workflows')
   await expect(capabilities).toContainText('Physical inventory management, AI depletion risk analysis, and resource allocation')
+  await expect(capabilities).toContainText('SMS command parser and missed-call information retrieval webhook & simulator')
+  await expect(capabilities).toContainText('Service Provider role & type persistence')
   await expect(capabilities.getByRole('heading', { name: 'Planned / not yet connected' })).toBeVisible()
   await expect(capabilities).toContainText('Live TextBee Android telecom credentials')
 })
@@ -178,6 +183,9 @@ test('supports civilian AI resource finder, first-aid guidance, and SMS command 
   await page.getByLabel('SMS message').fill('FOOD 04 Jaipur urgent')
   await page.getByRole('button', { name: 'Process SMS command', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('SMS reply preview')
+  await page.getByLabel('Caller phone number').fill('9988776655')
+  await page.getByRole('button', { name: 'Simulate missed-call lookup', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Missed-call callback reply')
   await page.getByRole('button', { name: 'Close dialog' }).click()
 })
 
@@ -281,7 +289,7 @@ test('runs the host accommodation and request-handling journey', async ({ page }
   const city = `Host City ${Date.now()}`
   await page.getByLabel('City', { exact: true }).first().fill(city)
   await page.getByLabel('Area', { exact: true }).fill('Riverside')
-  await page.locator('label').filter({ hasText: /^Address/ }).locator('input').fill('Private host address')
+  await page.locator('label').filter({ hasText: /^Address/ }).locator('input').first().fill('Private host address')
   await page.getByLabel('Rooms available', { exact: true }).fill('2')
   await page.getByRole('button', { name: 'Submit for review', exact: true }).click()
   await expect(page.getByText('Pending admin review', { exact: true })).toBeVisible()

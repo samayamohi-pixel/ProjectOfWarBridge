@@ -185,7 +185,7 @@ class WarBridgeApiTests(unittest.TestCase):
         response = self.client.get("/api/internal/metrics")
         self.assertEqual(response.status_code, 200)
         self.assertIn("warbridge_users_total", response.text)
-        self.assertIn("warbridge_database_schema_version 5", response.text)
+        self.assertIn("warbridge_database_schema_version 6", response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
 
     def test_not_found_error_handler_returns_correlation_id(self):
@@ -239,7 +239,7 @@ class WarBridgeApiTests(unittest.TestCase):
                 db.execute(
                     "SELECT MAX(version) AS version FROM schema_migrations"
                 ).fetchone()["version"],
-                5,
+                6,
             )
 
     def test_partner_verification_records_states_notes_and_expiry(self):

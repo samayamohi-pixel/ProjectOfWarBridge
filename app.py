@@ -54,7 +54,7 @@ from verification_adapter import (
 
 
 APP_ENV = os.getenv("WARBRIDGE_ENV", "production").strip().lower()
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 PROCESS_STARTED_AT = time.monotonic()
 REQUEST_ID_PATTERN = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-"
@@ -513,6 +513,15 @@ def init_db():
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS missed_call_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            caller_phone TEXT NOT NULL,
+            city TEXT,
+            requested_topic TEXT,
+            response_text TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Processed',
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
             applied_at TEXT NOT NULL
@@ -598,6 +607,15 @@ def init_db():
             """
         )
         db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(5,?)", (utcnow(),))
+        current_version = 5
+    if current_version < 6:
+        ensure_column(db, "users", "provider_type", "TEXT")
+        db.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_missed_calls_created_at ON missed_call_logs(created_at);
+            """
+        )
+        db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(6,?)", (utcnow(),))
     db.commit()
 
     admin_email = os.getenv("WARBRIDGE_ADMIN_EMAIL")
@@ -957,12 +975,14 @@ def public_user(user):
     is_verified = bool(user["verified"] and (not expires_at or expires_at > utcnow()))
     if user["verified"] and not is_verified:
         verification_status = "Expired"
+    row_dict = json_row(user)
     return {
         "id": user["id"],
         "name": user["name"],
         "email": user["email"],
         "role": user["role"],
         "gender": user["gender"],
+        "provider_type": row_dict.get("provider_type"),
         "verified": is_verified,
         "verification_status": verification_status,
         "verification_expires_at": expires_at,
@@ -1126,6 +1146,8 @@ def register():
     password = str(data.get("password", ""))
     role = str(data.get("role", "")).upper()
     gender = str(data.get("gender", "")).strip() or None
+    raw_provider_type = str(data.get("provider_type", "")).strip()[:80]
+    provider_type = raw_provider_type if (role == "HOST" and raw_provider_type) else None
     if not name or not is_valid_email(email) or not 12 <= len(password) <= 128:
         return jsonify({"error": "Enter a valid email and a password between 12 and 128 characters"}), 400
     if role not in ("DISPLACED", "HOST", "NGO"):
@@ -1139,8 +1161,8 @@ def register():
     ).fetchone():
         return jsonify({"error": "An account already exists for this partner name"}), 409
     cur = db.execute(
-        "INSERT INTO users(name,email,password_hash,role,gender,verified,blocked,created_at) VALUES(?,?,?,?,?,?,0,?)",
-        (name, email, generate_password_hash(password), role, gender, 0, utcnow()),
+        "INSERT INTO users(name,email,password_hash,role,gender,provider_type,verified,blocked,created_at) VALUES(?,?,?,?,?,?,0,0,?)",
+        (name, email, generate_password_hash(password), role, gender, provider_type, utcnow()),
     )
     if role in ("HOST", "NGO"):
         db.execute(
@@ -1946,13 +1968,13 @@ def create_accommodation(user):
 
 
 @app.post("/api/services")
-@role_required("NGO")
+@role_required("NGO", "HOST")
 def create_service(user):
     denied = require_csrf()
     if denied:
         return denied
     if not verified_required(user):
-        return jsonify({"error": "NGO verification required"}), 403
+        return jsonify({"error": "Partner verification required"}), 403
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "A JSON service object is required"}), 400
@@ -1984,7 +2006,7 @@ LISTING_FIELDS = {
     "shelter": {
         "table": "shelters",
         "owner_column": "ngo_id",
-        "role": "NGO",
+        "roles": ("NGO",),
         "text": {"name": 120, "city": 100, "area": 120, "address": 300, "phone": 40},
         "integers": {"beds_available": 0},
         "booleans": ("women_safe", "family_friendly"),
@@ -1992,7 +2014,7 @@ LISTING_FIELDS = {
     "accommodation": {
         "table": "accommodations",
         "owner_column": "host_id",
-        "role": "HOST",
+        "roles": ("HOST",),
         "text": {"city": 100, "area": 120, "address": 300, "description": 1000},
         "integers": {"rooms": 1},
         "booleans": ("women_only",),
@@ -2000,7 +2022,7 @@ LISTING_FIELDS = {
     "service": {
         "table": "services",
         "owner_column": "ngo_id",
-        "role": "NGO",
+        "roles": ("NGO", "HOST"),
         "text": {"name": 120, "category": 40, "city": 100, "opening_hours": 120, "contact": 80, "address": 300},
         "integers": {},
         "booleans": (),
@@ -2029,12 +2051,20 @@ def my_listings(user):
             ).fetchall()
             rows.extend({**json_row(row), "listing_type": listing_type} for row in result)
     else:
-        result = db.execute(
+        acc_result = db.execute(
             """SELECT id,city,area,address,rooms,rooms_available,women_only,description,verified,blocked,closed,updated_at
                FROM accommodations WHERE host_id=?""",
             (user["id"],),
         ).fetchall()
-        rows = [{**json_row(row), "name": row["area"], "listing_type": "accommodation"} for row in result]
+        svc_result = db.execute(
+            """SELECT id,name,category,city,opening_hours,contact,address,verified,blocked,closed,updated_at
+               FROM services WHERE ngo_id=?""",
+            (user["id"],),
+        ).fetchall()
+        rows = [
+            *({**json_row(row), "name": row["area"], "listing_type": "accommodation"} for row in acc_result),
+            *({**json_row(row), "listing_type": "service"} for row in svc_result),
+        ]
     return jsonify({"listings": rows})
 
 
@@ -2045,7 +2075,7 @@ def update_listing(user, listing_type, listing_id):
     if denied:
         return denied
     spec = LISTING_FIELDS.get(listing_type)
-    if not spec or user["role"] != spec["role"]:
+    if not spec or user["role"] not in spec["roles"]:
         return jsonify({"error": "Listing type is not available to this account"}), 404
     if not verified_required(user):
         return jsonify({"error": "Partner verification required"}), 403
@@ -2112,7 +2142,7 @@ def change_listing_status(user, listing_type, listing_id, action):
     if denied:
         return denied
     spec = LISTING_FIELDS.get(listing_type)
-    if not spec or user["role"] != spec["role"] or action not in ("close", "reopen"):
+    if not spec or user["role"] not in spec["roles"] or action not in ("close", "reopen"):
         return jsonify({"error": "Invalid listing action"}), 404
     if not verified_required(user):
         return jsonify({"error": "Partner verification required"}), 403
@@ -2964,6 +2994,75 @@ def sms_incoming():
     return jsonify({**parsed, "created_id": created_id, "created_type": created_type}), 201 if created_id else 200
 
 
+@app.post("/api/missed-call/incoming")
+def missed_call_incoming():
+    webhook_secret = os.getenv("WARBRIDGE_TEXTBEE_WEBHOOK_SECRET", "").strip()
+    supplied_secret = request.headers.get("X-TextBee-Secret", "").strip()
+    webhook_ok = bool(webhook_secret and supplied_secret and secrets.compare_digest(supplied_secret, webhook_secret))
+    if not webhook_ok:
+        denied = require_csrf()
+        if denied:
+            return denied
+
+    data = request.get_json(silent=True) or {}
+    phone = str(data.get("phone") or "").strip()[:40]
+    city = str(data.get("city") or "").strip()[:100]
+    topic = str(data.get("topic") or "all").strip().lower()[:40]
+    if not phone or not is_valid_phone(phone):
+        return jsonify({"error": "Enter a valid phone number with 7 to 15 digits"}), 400
+
+    db = get_db()
+    shelters, _accommodations, services, alerts = _fetch_public_listings_snapshot(db)
+    city_l = city.lower()
+    matching_shelters = [
+        s for s in shelters
+        if not city_l or city_l in f"{s.get('city', '')} {s.get('area', '')}".lower()
+    ]
+    matching_services = [
+        sv for sv in services
+        if not city_l or city_l in str(sv.get("city") or "").lower()
+    ]
+
+    parts = []
+    if topic in ("all", "shelter") and matching_shelters:
+        s = matching_shelters[0]
+        parts.append(f"Shelter: {s['name']} ({s['area']}, {s['city']}, {s['beds_available']} beds)")
+    if topic in ("all", "food", "medical") and matching_services:
+        sv = matching_services[0]
+        parts.append(f"Service: {sv['name']} [{sv['category']}] ({sv['city']})")
+    if topic in ("all", "alerts") and alerts:
+        a = alerts[0]
+        parts.append(f"Alert: {a['title']}")
+    if not parts:
+        parts.append("No local listings matched; reply SHELTER <qty> or FOOD <qty> via SMS.")
+    parts.append("Emergency: 112 | Women: 181 | Child: 1098")
+    callback_message = "WarBridge Missed-Call Info: " + " | ".join(parts)
+
+    now = utcnow()
+    cur = db.execute(
+        """INSERT INTO missed_call_logs(caller_phone,city,requested_topic,response_text,status,created_at)
+           VALUES(?,?,?,?, 'Processed', ?)""",
+        (phone, city or None, topic, callback_message[:500], now),
+    )
+    audit_and_commit(db, None, "missed_call_processed", "missed_call_log", cur.lastrowid)
+    return jsonify({
+        "id": cur.lastrowid,
+        "caller_phone": phone,
+        "topic": topic,
+        "callback_message": callback_message,
+        "transport": "Telecom / IVR Missed-Call Callback compatible",
+    }), 201
+
+
+@app.get("/api/missed-call/logs")
+@role_required("ADMIN", "NGO")
+def missed_call_logs(user):
+    rows = get_db().execute(
+        "SELECT id,city,requested_topic,response_text,status,created_at FROM missed_call_logs ORDER BY created_at DESC LIMIT 50"
+    ).fetchall()
+    return jsonify({"logs": [json_row(r) for r in rows]})
+
+
 @app.post("/api/resource-requests")
 @role_required("DISPLACED")
 def create_resource_request(user):
@@ -3503,7 +3602,7 @@ def provider_capacity_analysis(user):
     else:
         shelters = []
         accommodations = [json_row(r) for r in db.execute("SELECT * FROM accommodations WHERE host_id=?", (user["id"],)).fetchall()]
-        services = []
+        services = [json_row(r) for r in db.execute("SELECT * FROM services WHERE ngo_id=?", (user["id"],)).fetchall()]
         pending = [
             json_row(r)
             for r in db.execute(

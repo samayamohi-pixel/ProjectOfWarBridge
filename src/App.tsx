@@ -101,7 +101,7 @@ const views: { id: View; label: string }[] = [
   { id: 'admin', label: 'Trust & Safety' },
 ]
 type RequestItem = { id: number; title: string; city: string; time: string; icon: IconName; accepted: boolean; urgent?: boolean; sos?: boolean; status?: string; category?: 'shelter' | 'accommodation' | 'sos'; contact?: string | null; requester_name?: string | null; location_text?: string | null; listing_type?: 'shelter' | 'accommodation'; listing_id?: number; ai_category?: string | null; ai_urgency?: string | null; ai_quantity?: string | null; ai_duplicate_of?: number | null; ai_summary?: string | null }
-type AuthUser = { id: number; name: string; email: string; role: 'DISPLACED' | 'HOST' | 'NGO' | 'ADMIN'; verified: boolean; verification_status?: string; verification_expires_at?: string | null }
+type AuthUser = { id: number; name: string; email: string; role: 'DISPLACED' | 'HOST' | 'NGO' | 'ADMIN'; verified: boolean; provider_type?: string | null; verification_status?: string; verification_expires_at?: string | null }
 type AuthRole = AuthUser['role']
 type VerificationItem = { id: number; name: string; role: string; time: string; created_at?: string; verification_status?: string; verification_review_notes?: string | null; verification_submitted_at?: string | null; verification_reviewed_at?: string | null; verification_expires_at?: string | null }
 type FailedNotification = { id: number; request_id: number; channel: string; status: string; attempt_count: number; last_error_code: string | null; next_attempt_at: string | null; last_attempt_at: string | null; created_at: string; updated_at: string }
@@ -448,6 +448,11 @@ export default function App() {
   const [smsPhone, setSmsPhone] = useState('')
   const [smsResult, setSmsResult] = useState<SmsAssistResult | null>(null)
   const [smsBusy, setSmsBusy] = useState(false)
+  const [missedCallPhone, setMissedCallPhone] = useState('')
+  const [missedCallCity, setMissedCallCity] = useState('')
+  const [missedCallTopic, setMissedCallTopic] = useState('shelters')
+  const [missedCallResult, setMissedCallResult] = useState<{ id: number; caller_phone: string; topic: string; callback_message: string; transport: string } | null>(null)
+  const [missedCallBusy, setMissedCallBusy] = useState(false)
   const [alertsSummary, setAlertsSummary] = useState<AlertsSummaryResult | null>(null)
   const [simplifiedText, setSimplifiedText] = useState('')
   const [offlinePackSavedAt, setOfflinePackSavedAt] = useState<string | null>(() => {
@@ -967,6 +972,20 @@ export default function App() {
       .catch(error => notify(error instanceof Error ? error.message : 'Could not process SMS request.'))
       .finally(() => setSmsBusy(false))
   }
+  const submitMissedCall = (event: FormEvent) => {
+    event.preventDefault()
+    if (!missedCallPhone.trim()) return
+    setMissedCallBusy(true)
+    void api.post<{ id: number; caller_phone: string; topic: string; callback_message: string; transport: string }>('/api/missed-call/incoming', {
+      phone: missedCallPhone.trim(),
+      city: missedCallCity.trim() || undefined,
+      topic: missedCallTopic,
+    }).then(result => {
+      setMissedCallResult(result)
+      notify('Missed-call information lookup completed.')
+    }).catch(error => notify(error instanceof Error ? error.message : 'Could not process missed-call request.'))
+      .finally(() => setMissedCallBusy(false))
+  }
   const loadAlertsSummary = () => {
     void api.get<AlertsSummaryResult>(`/api/ai/alerts/summary?language=${encodeURIComponent(language)}`)
       .then(result => setAlertsSummary(result))
@@ -1169,6 +1188,7 @@ export default function App() {
       password: authPassword,
       role: authRole,
       gender: authGender || undefined,
+      provider_type: authRole === 'HOST' ? serviceProviderType : undefined,
     }).then(({ user, csrfToken, sessionToken }) => {
       api.setCsrfToken(csrfToken)
       if (sessionToken) api.setSessionToken(sessionToken)
@@ -1705,10 +1725,10 @@ export default function App() {
         </form>) : <p className="empty-state">{t("No listings are managed by this account yet.")}</p>}
       </section>
     }
-    if (providerSection === 'Services') {
+    if (providerSection === 'Services' || ['My Services', 'Medical Support', 'Transport / Distribution'].includes(providerSection)) {
       const myServices = ownedListings.filter(listing => listing.listing_type === 'service')
       return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
-        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Services")}</h2><p>{t("Publish and manage food, healthcare, medical, legal, and transport services.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t(authUser?.role === 'HOST' ? 'Service Provider' : 'Resource Provider')}</span><h2 id="provider-page-title">{t(providerSection)}</h2><p>{t("Publish and manage food, healthcare, medical, legal, and transport services, monitor capacity, and coordinate civilian intake.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
         <form className="surface post-alert" onSubmit={createService}>
           <h3>{t("List a food or healthcare service")}</h3>
           <div className="modal-form">
@@ -1732,6 +1752,16 @@ export default function App() {
           <label>{t("Address")}<input name="address" defaultValue={listing.address}/></label>
           <div className="button-row"><button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Save changes")}</button><button className="outline-button" type="button" onClick={() => changeListingStatus(listing)} disabled={!authUser?.verified}>{listing.closed ? t("Reopen listing") : t("Close listing")}</button></div>
         </form>) : <p className="empty-state">{t("No listings are managed by this account yet.")}</p>}
+        {authUser?.role === 'HOST' && <>
+          {providerCapacity && <div className="surface ai-list-card"><h3>{t("Service & capacity analysis")}</h3><p>{providerCapacity.summary}</p>{providerCapacity.capacity_warnings.length ? providerCapacity.capacity_warnings.map(w => <article className="listing" key={`${w.facility_type}-${w.id}`}><span className="pending-tag">{t(w.status)}</span><strong>{w.name}</strong><p>{w.detail}</p></article>) : <p>{t("No overcrowding or shortage alerts at your facilities.")}</p>}</div>}
+          <form className="surface post-alert" onSubmit={runIntakeReferral}>
+            <h3>{t("Civilian intake & inter-facility referral AI")}</h3>
+            <label>{t("Describe civilian needs or injury")}<textarea required value={intakeText} onChange={event => setIntakeText(event.target.value)} placeholder={t("e.g. Family needs medical care and safe shelter in Jaipur")}/></label>
+            <button className="primary" type="submit">{t("Find suitable facilities")}</button>
+            {intakeReferral && <div className="ai-result-box"><p>{intakeReferral.summary}</p>{intakeReferral.recommended_facilities.map(f => <article className="listing" key={`${f.listing_type}-${f.id}`}><strong>{f.title} {'('}{f.listing_type}{')'}</strong><p>{f.city} {'·'} {f.availability}</p><small>{f.reasons.join(' · ')}</small></article>)}</div>}
+          </form>
+          <div className="surface ai-list-card"><h3>{t("First-aid reference")}</h3><p>{t("Retrieve medically reviewed instructions for incoming injuries.")}</p><button className="outline-button" type="button" onClick={() => open('first-aid')}>{t("Open first-aid guidance")}</button></div>
+        </>}
       </section>
     }
     if (providerSection === 'Alerts') {
@@ -1746,19 +1776,6 @@ export default function App() {
           <button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Post alert")}</button>
         </form>}
         <div className="surface ai-list-card"><h3>{t("Current public alerts")}</h3>{alerts.length ? alerts.map(a => <article className="listing" key={`pub-a-${a.id}`}><span className="verified-tag">{t(a.type)} {'·'} {a.partner_name}</span><h4>{a.title}</h4><p>{a.message}</p></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
-      </section>
-    }
-    if (['My Services', 'Medical Support', 'Transport / Distribution'].includes(providerSection)) {
-      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
-        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Service Provider")}</span><h2 id="provider-page-title">{t(providerSection)}</h2><p>{t("AI-assisted capacity monitoring, civilian intake referral, inter-facility alternatives, and medically reviewed first-aid guidance.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
-        {providerCapacity && <div className="surface ai-list-card"><h3>{t("Service & capacity analysis")}</h3><p>{providerCapacity.summary}</p>{providerCapacity.capacity_warnings.length ? providerCapacity.capacity_warnings.map(w => <article className="listing" key={`${w.facility_type}-${w.id}`}><span className="pending-tag">{t(w.status)}</span><strong>{w.name}</strong><p>{w.detail}</p></article>) : <p>{t("No overcrowding or shortage alerts at your facilities.")}</p>}</div>}
-        <form className="surface post-alert" onSubmit={runIntakeReferral}>
-          <h3>{t("Civilian intake & inter-facility referral AI")}</h3>
-          <label>{t("Describe civilian needs or injury")}<textarea required value={intakeText} onChange={event => setIntakeText(event.target.value)} placeholder={t("e.g. Family needs medical care and safe shelter in Jaipur")}/></label>
-          <button className="primary" type="submit">{t("Find suitable facilities")}</button>
-          {intakeReferral && <div className="ai-result-box"><p>{intakeReferral.summary}</p>{intakeReferral.recommended_facilities.map(f => <article className="listing" key={`${f.listing_type}-${f.id}`}><strong>{f.title} {'('}{f.listing_type}{')'}</strong><p>{f.city} {'·'} {f.availability}</p><small>{f.reasons.join(' · ')}</small></article>)}</div>}
-        </form>
-        <div className="surface ai-list-card"><h3>{t("First-aid reference")}</h3><p>{t("Retrieve medically reviewed instructions for incoming injuries.")}</p><button className="outline-button" type="button" onClick={() => open('first-aid')}>{t("Open first-aid guidance")}</button></div>
       </section>
     }
     return null
@@ -1867,13 +1884,8 @@ export default function App() {
         <aside className="hero-visual" aria-label={t("How WarBridge connects people and local support")}>
           <div className="hero-visual-heading"><span className="hero-visual-mark"><Icon name="heart" size={20}/></span><div><strong>{t("A platform for coordination")}</strong><span>{t("People, resources and local partners")}</span></div></div>
           <div className="connection-map" aria-hidden="true">
-            <svg viewBox="0 0 360 178" fill="none">
-              <path d="M75 89h92M193 89h92M180 63V30M180 115v34" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 6"/>
-              <circle cx="180" cy="89" r="31" fill="#17132f" stroke="#9c7aff" strokeWidth="2"/>
-              <circle cx="49" cy="89" r="25" fill="#111c30" stroke="#6383b6"/>
-              <circle cx="311" cy="89" r="25" fill="#111c30" stroke="#6383b6"/>
-              <circle cx="180" cy="20" r="20" fill="#111c30" stroke="#6383b6"/>
-              <circle cx="180" cy="158" r="20" fill="#111c30" stroke="#6383b6"/>
+            <svg viewBox="0 0 360 178" fill="none" preserveAspectRatio="none">
+              <path d="M49 89H311M180 20V158" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 6"/>
             </svg>
             <span className="connection-icon connection-center"><Icon name="heart" size={22}/></span>
             <span className="connection-icon connection-left"><Icon name="people" size={20}/></span>
@@ -1916,8 +1928,10 @@ export default function App() {
             <h3>{t("Available now")}</h3>
             <ul>
               <li>{t("Public discovery and AI natural-language resource finder")}</li>
-              <li>{t("Shelter, accommodation, and AI-extracted supply requests")}</li>
+              <li>{t("Shelter, accommodation, service publishing, and AI-extracted supply requests")}</li>
+              <li>{t("Service Provider role & type persistence (hospitals, shelters, accommodation, transport, suppliers)")}</li>
               <li>{t("Medically reviewed first-aid guidance, alert summaries, and offline pack caching")}</li>
+              <li>{t("SMS command parser and missed-call information retrieval webhook & simulator")}</li>
               <li>{t("Physical inventory management, AI depletion risk analysis, and resource allocation")}</li>
               <li>{t("SOS submission and privacy-controlled claim and escalation workflows")}</li>
               <li>{t("AI-assisted partner document extraction, anomaly detection, admin database assistant, and AI-generated reports")}</li>
@@ -1925,11 +1939,10 @@ export default function App() {
           </section>
           <section className="implementation-card planned">
             <h3>{t("Planned / not yet connected")}</h3>
-            <p>{t("These require external telecom hardware or credentials outside this codebase.")}</p>
+            <p>{t("These require external telecom hardware or carrier credentials outside this codebase.")}</p>
             <ul>
-              <li>{t("Live TextBee Android telecom credentials (webhook and SMS parser ready)")}</li>
-              <li>{t("Missed-call information retrieval")}</li>
-              <li>{t("A separate Service Provider role")}</li>
+              <li>{t("Live TextBee Android telecom credentials (SMS webhook and parser ready)")}</li>
+              <li>{t("External carrier SIM/IVR forwarding credentials for automated missed-call callbacks")}</li>
             </ul>
           </section>
         </div>
@@ -1943,8 +1956,8 @@ export default function App() {
         </div>
         <div className="audience-grid">
           <article className="audience-card"><Icon name="user" size={22}/><h3>{t("Civilians")}</h3><p>{t("Browse available resources, request support and keep track of your requests.")}</p><button onClick={() => openAuth('DISPLACED', 'register')}>{t("Register for support")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("Resource Providers")}</h3><p>{t("NGOs and humanitarian organizations can publish supported shelters, services and alerts, and coordinate requests. Dedicated supplies inventory and allocation tools are not currently available.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register as a resource provider")}<Icon name="arrow" size={14}/></button></article>
-          <article className="audience-card"><Icon name="medical" size={22}/><h3>{t("Service Providers")}</h3><p>{t("Hospitals, shelters, medical centres and relief-centre operators are the intended group. Service and shelter listings currently use the Resource Provider account type; accommodation uses Service Provider. A separate service-provider permission model is not implemented.")}</p><button onClick={() => open('services')}>{t("Explore published services")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('NGO', 'register')}>{t("Register through the Resource Provider account")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('HOST', 'register')}>{t("Register as an accommodation provider")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="people" size={22}/><h3>{t("Resource Providers")}</h3><p>{t("NGOs and humanitarian organizations can publish shelters, services and alerts, manage inventory and AI allocations, and coordinate requests.")}</p><button onClick={() => openAuth('NGO', 'register')}>{t("Register as a resource provider")}<Icon name="arrow" size={14}/></button></article>
+          <article className="audience-card"><Icon name="medical" size={22}/><h3>{t("Service Providers")}</h3><p>{t("Hospitals, shelters, medical centres, transport teams, and accommodation operators can register with their provider type, publish stays or services, and run intake AI.")}</p><button onClick={() => open('services')}>{t("Explore published services")}<Icon name="arrow" size={14}/></button><button onClick={() => openAuth('HOST', 'register')}>{t("Register as a Service Provider")}<Icon name="arrow" size={14}/></button></article>
           <article className="audience-card"><Icon name="shield" size={22}/><h3>{t("Administrators")}</h3><p>{t("Review partner applications and listings, and oversee platform reports and SOS requests.")}</p><button onClick={() => openAuth('ADMIN', 'signin')}>{t("Administrator sign in")}<Icon name="arrow" size={14}/></button></article>
         </div>
       </section>
@@ -2010,7 +2023,7 @@ export default function App() {
       <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? serviceProviderNavigation : resourceProviderNavigation}/>
       <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div>
       {authUser && !authUser.verified && <div className="integration-notice" role="status"><Icon name="shield"/><div><strong>{t("Account awaiting administrator verification")}</strong><p>{t("Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.")}</p></div></div>}
-      <div className="welcome" hidden={providerSection !== 'Dashboard'}><div><h2>{authUser?.role === 'HOST' ? t("Service Provider Hub") : t("Resource Provider Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p>{authUser?.role === 'HOST' && <p className="provider-type-note">{t("Provider type")}{t(":")} {' '}{t(serviceProviderType)} {' '}{t("·")}{' '}{t("This selection is not saved by the backend.")}</p>}</div></div>
+      <div className="welcome" hidden={providerSection !== 'Dashboard'}><div><h2>{authUser?.role === 'HOST' ? t("Service Provider Hub") : t("Resource Provider Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p>{authUser?.role === 'HOST' && <p className="provider-type-note">{t("Provider type")}{t(":")} {' '}{t(authUser.provider_type || serviceProviderType)}</p>}</div></div>
       <div className="stats-grid ngo-stats" hidden={providerSection !== 'Dashboard'}><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
       <div className="surface inventory-status" hidden={providerSection !== 'Dashboard'}>
           <div className="section-heading">
@@ -2034,8 +2047,7 @@ export default function App() {
           </section>}
           <div className="provider-section-heading"><h3>{t("Partner listings and publishing")}</h3><p>{t("Manage only the shelters, accommodation, services and alerts supported by this account.")}</p></div>
           {authUser?.role === 'HOST' || authUser?.role === 'NGO' ? <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label>{authUser.role === 'NGO' && <label>{t("Phone")}<input required type="tel" autoComplete="tel" maxLength={40} value={listingPhone} onChange={event => setListingPhone(event.target.value)}/></label>}<label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit for review")}</button>{!authUser.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form> : null}
-          {authUser?.role === 'NGO' && <>
-            <form className="surface post-alert" onSubmit={createService}>
+          {(authUser?.role === 'NGO' || authUser?.role === 'HOST') && <form className="surface post-alert" onSubmit={createService}>
               <h3>{t("List a food or healthcare service")}</h3>
               <div className="modal-form">
                 <label>{t("Service name")}<input required value={serviceName} onChange={event => setServiceName(event.target.value)}/></label>
@@ -2046,8 +2058,8 @@ export default function App() {
                 <label>{t("Address")}<input value={serviceAddress} onChange={event => setServiceAddress(event.target.value)}/></label>
                 <button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Submit service for review")}</button>
               </div>
-            </form>
-            <form className="surface post-alert" onSubmit={postAlert}>
+            </form>}
+          {authUser?.role === 'NGO' && <form className="surface post-alert" onSubmit={postAlert}>
               <h3>{t("Post a community alert")}</h3>
               <div className="alert-hint"><Icon name="megaphone" size={23}/><p>{t("Share a typed, time-limited update.")}</p></div>
               <label>{t("Title")}<input required maxLength={200} value={alertTitle} onChange={event => setAlertTitle(event.target.value)}/></label>
@@ -2056,8 +2068,7 @@ export default function App() {
               <label>{t("Expires at")}{' '}<span>{t("(optional)")}</span><input type="datetime-local" value={alertExpiresAt} onChange={event => setAlertExpiresAt(event.target.value)}/></label>
               <button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Post alert")}</button>
               {!authUser.verified && <small>{t("Administrator verification is required to post alerts.")}</small>}
-            </form>
-          </>}
+            </form>}
           {ownedListings.length > 0 && <div className="provider-section-heading"><h3>{t("Your existing listings")}</h3><p>{t("Review listing status and update details or availability.")}</p></div>}
           {ownedListings.length === 0 && roleDataState.status === 'ready' && <p className="surface empty-state">{t("No listings are managed by this account yet.")}</p>}
           {ownedListings.map(listing => <form className="surface post-alert" key={`${listing.listing_type}-${listing.id}`} onSubmit={event => updateOwnedListing(event, listing)}>
@@ -2207,6 +2218,20 @@ export default function App() {
           <p>{smsResult.sms_reply}</p>
           <small>{t('Extracted')}{': '}{smsResult.extracted.category}{smsResult.extracted.quantity ? ` (${smsResult.extracted.quantity} ${smsResult.extracted.unit || ''})` : ''}{smsResult.extracted.city ? ` · ${smsResult.extracted.city}` : ''}</small>
         </article>}
+        <hr/>
+        <h3>{t('Missed-call information retrieval')}</h3>
+        <p className="modal-intro">{t('Submit or simulate a missed call to generate an automated shelter, food, medical, or alert callback summary.')}</p>
+        <form className="modal-form" onSubmit={submitMissedCall}>
+          <label>{t('Caller phone number')}<input required value={missedCallPhone} onChange={event => setMissedCallPhone(event.target.value)} placeholder={t('7 to 15 digits')}/></label>
+          <label>{t('Topic')}<select value={missedCallTopic} onChange={event => setMissedCallTopic(event.target.value)}><option value="shelters">{t('Shelters')}</option><option value="food">{t('Food')}</option><option value="medical">{t('Medical')}</option><option value="alerts">{t('Alerts')}</option></select></label>
+          <label>{t('City (optional)')}<input value={missedCallCity} onChange={event => setMissedCallCity(event.target.value)} placeholder={t('Optional location')}/></label>
+          <button className="outline-button" type="submit" disabled={missedCallBusy}>{missedCallBusy ? t('Looking up information...') : t('Simulate missed-call lookup')}</button>
+        </form>
+        {missedCallResult && <article className="listing">
+          <span className="verified-tag">{t(missedCallResult.topic)} {'·'} {missedCallResult.transport}</span>
+          <h3>{t('Missed-call callback reply')}</h3>
+          <p>{missedCallResult.callback_message}</p>
+        </article>}
       </>}
       {modal === 'offline' && <>
         <h2 id="modal-title">{t('Offline resource access & simplification')}</h2>
@@ -2230,9 +2255,9 @@ export default function App() {
           <label>{authRole === 'NGO' ? t("Resource Provider name or email") : authRole === 'HOST' ? t("Service Provider name or email") : authRole === 'ADMIN' ? t("Administrator username or email") : t("Name or email")}<input required autoComplete="username" value={authIdentity} onChange={event => setAuthIdentity(event.target.value)} placeholder={authRole === 'ADMIN' ? 'Enter your admin username' : 'Enter your registered name'}/></label>
           {authMode === 'register' && <label>{t("Contact email")}<input required type="email" autoComplete="email" value={authEmail} onChange={event => setAuthEmail(event.target.value)} placeholder={t("name@example.org")}/></label>}
           {authMode === 'register' && authRole === 'DISPLACED' && <label>{t("Gender")}{' '}<span>{t("(optional; used only for eligibility filters)")}</span><select value={authGender} onChange={event => setAuthGender(event.target.value)}><option value="">{t("Prefer not to say")}</option><option value="female">{t("Female")}</option><option value="male">{t("Male")}</option><option value="other">{t("Another identity")}</option></select></label>}
-          {authMode === 'register' && authRole === 'HOST' && <><label>{t("Service Provider type")}<select aria-label={t("Service Provider type")} value={serviceProviderType} onChange={event => setServiceProviderType(event.target.value as (typeof serviceProviderTypes)[number])}>{serviceProviderTypes.map(type => <option key={type} value={type}>{t(type)}</option>)}</select></label><p className="field-hint">{t("Provider type selection is for this interface only and is not saved or sent to the backend.")}</p></>}
+          {authMode === 'register' && authRole === 'HOST' && <label>{t("Service Provider type")}<select aria-label={t("Service Provider type")} value={serviceProviderType} onChange={event => setServiceProviderType(event.target.value as (typeof serviceProviderTypes)[number])}>{serviceProviderTypes.map(type => <option key={type} value={type}>{t(type)}</option>)}</select></label>}
           <div className="password-field"><label htmlFor="auth-password">{t("Password")}</label><div className="password-control"><input id="auth-password" required minLength={authMode === 'register' ? 12 : undefined} maxLength={128} type={showAuthPassword ? 'text' : 'password'} autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} value={authPassword} onChange={event => setAuthPassword(event.target.value)} placeholder={authMode === 'register' ? t('12 to 128 characters') : t('Enter your password')}/><button type="button" className="password-toggle" aria-label={t(showAuthPassword ? 'Hide password' : 'Show password')} aria-pressed={showAuthPassword} onClick={() => setShowAuthPassword(value => !value)}>{t(showAuthPassword ? 'Hide' : 'Show')}</button></div>{authMode === 'register' && <small className="field-hint">{t("Use 12 to 128 characters, matching the account security requirements.")}</small>}</div>
-          {authMode === 'register' && authRole !== 'DISPLACED' && <p className="privacy-note">{t("The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST. Document uploads, provider type persistence and a separate Service Provider permission model are not supported.")}</p>}
+          {authMode === 'register' && authRole !== 'DISPLACED' && <p className="privacy-note">{t("The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.")}</p>}
           {authError && <p className="form-error" role="alert">{authError}</p>}
           <button className="primary purple-button" type="submit" disabled={authBusy}>{authBusy ? t("Please wait…") : authMode === 'signin' ? t("Sign in") : t("Create account")} <Icon name="arrow" size={16}/></button>
         </form>

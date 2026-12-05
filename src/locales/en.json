@@ -923,5 +923,22 @@
   "View active community crisis alerts and manage alerts published by your organization.": "View active community crisis alerts and manage alerts published by your organization.",
   "Current public alerts": "Current public alerts",
   "Account awaiting administrator verification": "Account awaiting administrator verification",
-  "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.": "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock."
+  "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.": "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.",
+  "Publish and manage food, healthcare, medical, legal, and transport services, monitor capacity, and coordinate civilian intake.": "Publish and manage food, healthcare, medical, legal, and transport services, monitor capacity, and coordinate civilian intake.",
+  "Shelter, accommodation, service publishing, and AI-extracted supply requests": "Shelter, accommodation, service publishing, and AI-extracted supply requests",
+  "Service Provider role & type persistence (hospitals, shelters, accommodation, transport, suppliers)": "Service Provider role & type persistence (hospitals, shelters, accommodation, transport, suppliers)",
+  "SMS command parser and missed-call information retrieval webhook & simulator": "SMS command parser and missed-call information retrieval webhook & simulator",
+  "These require external telecom hardware or carrier credentials outside this codebase.": "These require external telecom hardware or carrier credentials outside this codebase.",
+  "Live TextBee Android telecom credentials (SMS webhook and parser ready)": "Live TextBee Android telecom credentials (SMS webhook and parser ready)",
+  "External carrier SIM/IVR forwarding credentials for automated missed-call callbacks": "External carrier SIM/IVR forwarding credentials for automated missed-call callbacks",
+  "NGOs and humanitarian organizations can publish shelters, services and alerts, manage inventory and AI allocations, and coordinate requests.": "NGOs and humanitarian organizations can publish shelters, services and alerts, manage inventory and AI allocations, and coordinate requests.",
+  "Hospitals, shelters, medical centres, transport teams, and accommodation operators can register with their provider type, publish stays or services, and run intake AI.": "Hospitals, shelters, medical centres, transport teams, and accommodation operators can register with their provider type, publish stays or services, and run intake AI.",
+  "Submit or simulate a missed call to generate an automated shelter, food, medical, or alert callback summary.": "Submit or simulate a missed call to generate an automated shelter, food, medical, or alert callback summary.",
+  "Caller phone number": "Caller phone number",
+  "Topic": "Topic",
+  "City (optional)": "City (optional)",
+  "Looking up information...": "Looking up information...",
+  "Simulate missed-call lookup": "Simulate missed-call lookup",
+  "Missed-call callback reply": "Missed-call callback reply",
+  "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.": "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration."
 }
