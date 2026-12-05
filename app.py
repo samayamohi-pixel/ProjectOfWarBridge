@@ -524,16 +524,22 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                 )
 
     if include_extra_records:
-        ngo_partners = [p for p in partners if p["role"] == "NGO"]
-        host_partners = [p for p in partners if p["role"] == "HOST"]
+        verified_ngos = db.execute("SELECT id,name,role,verified FROM users WHERE role='NGO' AND verified=1 AND blocked=0 ORDER BY id ASC").fetchall()
+        verified_hosts = db.execute("SELECT id,name,role,verified FROM users WHERE role='HOST' AND verified=1 AND blocked=0 ORDER BY id ASC").fetchall()
+        verified_partners = list(verified_ngos) + list(verified_hosts)
         civilians = db.execute("SELECT id FROM users WHERE role='DISPLACED' ORDER BY id DESC LIMIT 10").fetchall()
 
-        if ngo_partners:
-            ngo_ordered = sorted(ngo_partners, key=lambda r: (-r["verified"], -r["id"]))
-            existing_shelters = db.execute("SELECT COUNT(*) AS c FROM shelters").fetchone()["c"]
+        if verified_ngos:
+            # Ensure showcase shelters and alerts created by earlier runs belong to verified NGOs so /api/public/* surfaces them.
+            primary_ngo_id = verified_ngos[0]["id"]
+            db.execute("UPDATE shelters SET ngo_id=? WHERE name LIKE '%Relief Shelter #%'", (primary_ngo_id,))
+            db.execute("UPDATE alerts SET ngo_id=? WHERE message LIKE 'Community coordination notice for%'", (primary_ngo_id,))
+            existing_shelters = db.execute(
+                "SELECT COUNT(*) AS c FROM shelters s JOIN users u ON u.id=s.ngo_id WHERE s.verified=1 AND s.blocked=0 AND s.closed=0 AND u.verified=1 AND u.blocked=0"
+            ).fetchone()["c"]
             shelter_ids = [r["id"] for r in db.execute("SELECT id FROM shelters ORDER BY id ASC").fetchall()]
             for idx in range(existing_shelters, target_per_dataset):
-                owner = ngo_ordered[idx % len(ngo_ordered)]
+                owner = verified_ngos[idx % len(verified_ngos)]
                 city, area = locations[idx % len(locations)]
                 beds = 2 if idx % 8 == 0 else 1 if idx % 15 == 0 else (6 + (idx * 3) % 34)
                 cur = db.execute(
@@ -556,10 +562,12 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                 )
                 shelter_ids.append(cur.lastrowid)
 
-            existing_alerts = db.execute("SELECT COUNT(*) AS c FROM alerts").fetchone()["c"]
+            existing_alerts = db.execute(
+                "SELECT COUNT(*) AS c FROM alerts a JOIN users u ON u.id=a.ngo_id WHERE a.blocked=0 AND a.archived=0 AND u.verified=1 AND u.blocked=0"
+            ).fetchone()["c"]
             alert_types = ("Warning", "Food", "Shelter", "Medical")
             for idx in range(existing_alerts, target_per_dataset):
-                owner = ngo_ordered[idx % len(ngo_ordered)]
+                owner = verified_ngos[idx % len(verified_ngos)]
                 city, area = locations[idx % len(locations)]
                 atype = alert_types[idx % len(alert_types)]
                 ts = (base_dt - timedelta(minutes=idx * 35)).isoformat()
@@ -577,11 +585,14 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                     ),
                 )
 
-        if host_partners:
-            existing_accom = db.execute("SELECT COUNT(*) AS c FROM accommodations").fetchone()["c"]
+        if verified_hosts:
+            db.execute("UPDATE accommodations SET host_id=? WHERE description LIKE 'Verified temporary family stay near transit%'", (verified_hosts[0]["id"],))
+            existing_accom = db.execute(
+                "SELECT COUNT(*) AS c FROM accommodations a JOIN users u ON u.id=a.host_id WHERE a.verified=1 AND a.blocked=0 AND a.closed=0 AND u.verified=1 AND u.blocked=0"
+            ).fetchone()["c"]
             accom_ids = [r["id"] for r in db.execute("SELECT id FROM accommodations ORDER BY id ASC").fetchall()]
             for idx in range(existing_accom, target_per_dataset):
-                owner = host_partners[idx % len(host_partners)]
+                owner = verified_hosts[idx % len(verified_hosts)]
                 city, area = locations[idx % len(locations)]
                 rooms = 2 + (idx % 4)
                 avail = 1 if idx % 5 == 0 else rooms
@@ -606,11 +617,14 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
         else:
             accom_ids = [r["id"] for r in db.execute("SELECT id FROM accommodations ORDER BY id ASC").fetchall()]
 
-        if partners:
-            existing_services = db.execute("SELECT COUNT(*) AS c FROM services").fetchone()["c"]
+        if verified_partners:
+            db.execute("UPDATE services SET ngo_id=? WHERE name LIKE '%Support Centre #%'", (verified_partners[0]["id"],))
+            existing_services = db.execute(
+                "SELECT COUNT(*) AS c FROM services s JOIN users u ON u.id=s.ngo_id WHERE s.verified=1 AND s.blocked=0 AND s.closed=0 AND u.verified=1 AND u.blocked=0"
+            ).fetchone()["c"]
             svc_categories = ("Food", "Healthcare", "Medical", "Legal", "Transport")
             for idx in range(existing_services, target_per_dataset):
-                owner = partners[idx % len(partners)]
+                owner = verified_partners[idx % len(verified_partners)]
                 city, area = locations[idx % len(locations)]
                 cat = svc_categories[idx % len(svc_categories)]
                 db.execute(
@@ -666,7 +680,7 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                         ),
                     )
                 else:
-                    req_uid = civilians[idx % len(civilians)]["id"] if civilians else None
+                    req_uid = civilians[(idx // 2) % len(civilians)]["id"] if civilians else None
                     use_accom = bool(accom_ids and idx % 4 == 3)
                     s_id = None if use_accom or not shelter_ids else shelter_ids[idx % len(shelter_ids)]
                     a_id = accom_ids[idx % len(accom_ids)] if use_accom else None
@@ -688,6 +702,29 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                             ts,
                         ),
                     )
+        if civilians and db.execute("SELECT COUNT(*) AS c FROM help_requests WHERE requester_id=?", (civilians[0]["id"],)).fetchone()["c"] == 0:
+            s_id = shelter_ids[0] if shelter_ids else None
+            for idx in range(5):
+                city, area = locations[idx % len(locations)]
+                ts = (base_dt - timedelta(hours=idx + 1)).isoformat()
+                db.execute(
+                    """INSERT INTO help_requests(
+                           requester_id,shelter_id,type,message,status,is_sos,
+                           ai_category,ai_urgency,ai_summary,updated_at,created_at
+                       ) VALUES(?,?,'shelter',?,'Pending',0,'shelter','high',?,?,?)""",
+                    (civilians[0]["id"], s_id, f"Family shelter request #{idx + 1} in {area}, {city}", f"shelter (high) request for {city}", ts, ts),
+                )
+        if civilians and db.execute("SELECT COUNT(*) AS c FROM resource_requests WHERE requester_id=?", (civilians[0]["id"],)).fetchone()["c"] == 0:
+            for idx in range(5):
+                city, area = locations[idx % len(locations)]
+                ts = (base_dt - timedelta(hours=idx + 1)).isoformat()
+                db.execute(
+                    """INSERT INTO resource_requests(
+                           requester_id,channel,raw_text,category,resource_name,quantity,unit,
+                           city,area,urgency,confidence,status,created_at,updated_at
+                       ) VALUES(?,'web',?,'drinking_water','Drinking water',15,'liters',?,?,'high',0.92,'Pending',?,?)""",
+                    (civilians[0]["id"], f"Need 15 liters clean drinking water in {area}, {city}", city, area, ts, ts),
+                )
 
     if db.execute("SELECT COUNT(*) AS c FROM partner_verification_documents").fetchone()["c"] < 4 and partners:
         for p_idx, partner in enumerate(partners[:4]):
@@ -755,11 +792,11 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                 ),
             )
 
-    if actor_id is not None or not db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_seeded'").fetchone():
+    if actor_id is not None or not db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_v2_seeded'").fetchone():
         db.execute(
             """INSERT INTO audit_log(actor_id,action,target_type,target_id,detail,created_at)
-               VALUES(?, 'ai_showcase_60_seeded', 'system', NULL, ?, ?)""",
-            (actor_id, f"Seeded 60-record AI/ML showcase datasets (inventory_items_added={added_inventory}).", now_iso),
+               VALUES(?, 'ai_showcase_60_v2_seeded', 'system', NULL, ?, ?)""",
+            (actor_id, f"Seeded 60-record verified AI/ML showcase datasets (inventory_items_added={added_inventory}).", now_iso),
         )
     return added_inventory
 
@@ -1102,7 +1139,7 @@ def init_db():
 
     if APP_ENV == "production":
         has_partner = db.execute("SELECT 1 FROM users WHERE role IN ('NGO','HOST') LIMIT 1").fetchone()
-        already_seeded = db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_seeded' LIMIT 1").fetchone()
+        already_seeded = db.execute("SELECT 1 FROM audit_log WHERE action='ai_showcase_60_v2_seeded' LIMIT 1").fetchone()
         if has_partner and not already_seeded:
             seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_all_partners=True)
             db.commit()
@@ -1800,7 +1837,7 @@ def public_alerts():
            WHERE a.blocked=0 AND a.archived=0 AND u.verified=1 AND u.blocked=0
              AND (u.verification_expires_at IS NULL OR u.verification_expires_at > ?)
              AND (a.expires_at IS NULL OR a.expires_at > ?)
-           ORDER BY a.created_at DESC LIMIT 3""",
+           ORDER BY a.created_at DESC LIMIT 60""",
         (now, now),
     ).fetchall()
     return jsonify({"alerts": [json_row(row) for row in rows]})
