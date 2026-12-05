@@ -532,8 +532,8 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
         if verified_ngos:
             # Ensure showcase shelters and alerts created by earlier runs belong to verified NGOs so /api/public/* surfaces them.
             primary_ngo_id = verified_ngos[0]["id"]
-            db.execute("UPDATE shelters SET ngo_id=? WHERE name LIKE '%Relief Shelter #%'", (primary_ngo_id,))
-            db.execute("UPDATE alerts SET ngo_id=? WHERE message LIKE 'Community coordination notice for%'", (primary_ngo_id,))
+            db.execute("UPDATE shelters SET ngo_id=? WHERE name LIKE ?", (primary_ngo_id, "%Relief Shelter #%"))
+            db.execute("UPDATE alerts SET ngo_id=? WHERE message LIKE ?", (primary_ngo_id, "Community coordination notice for%"))
             existing_shelters = db.execute(
                 "SELECT COUNT(*) AS c FROM shelters s JOIN users u ON u.id=s.ngo_id WHERE s.verified=1 AND s.blocked=0 AND s.closed=0 AND u.verified=1 AND u.blocked=0"
             ).fetchone()["c"]
@@ -586,7 +586,7 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
                 )
 
         if verified_hosts:
-            db.execute("UPDATE accommodations SET host_id=? WHERE description LIKE 'Verified temporary family stay near transit%'", (verified_hosts[0]["id"],))
+            db.execute("UPDATE accommodations SET host_id=? WHERE description LIKE ?", (verified_hosts[0]["id"], "Verified temporary family stay near transit%"))
             existing_accom = db.execute(
                 "SELECT COUNT(*) AS c FROM accommodations a JOIN users u ON u.id=a.host_id WHERE a.verified=1 AND a.blocked=0 AND a.closed=0 AND u.verified=1 AND u.blocked=0"
             ).fetchone()["c"]
@@ -618,7 +618,7 @@ def seed_ai_showcase_data(db, include_extra_records=True, actor_id=None, seed_al
             accom_ids = [r["id"] for r in db.execute("SELECT id FROM accommodations ORDER BY id ASC").fetchall()]
 
         if verified_partners:
-            db.execute("UPDATE services SET ngo_id=? WHERE name LIKE '%Support Centre #%'", (verified_partners[0]["id"],))
+            db.execute("UPDATE services SET ngo_id=? WHERE name LIKE ?", (verified_partners[0]["id"], "%Support Centre #%"))
             existing_services = db.execute(
                 "SELECT COUNT(*) AS c FROM services s JOIN users u ON u.id=s.ngo_id WHERE s.verified=1 AND s.blocked=0 AND s.closed=0 AND u.verified=1 AND u.blocked=0"
             ).fetchone()["c"]
