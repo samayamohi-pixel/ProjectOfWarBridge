@@ -263,6 +263,50 @@ class WarBridgeAiIntegrationTests(unittest.TestCase):
         self.assertEqual(rep.status_code, 200)
         self.assertIn("# WarBridge Summary Report", rep.get_json()["markdown"])
 
+    def test_incognito_cookieless_bearer_session_and_csrf_protection(self):
+        # Simulate a browser blocking third-party cookies completely
+        cookieless = app.test_client(use_cookies=False)
+        csrf_resp = cookieless.get("/api/csrf")
+        self.assertEqual(csrf_resp.status_code, 200)
+        csrf_token = csrf_resp.get_json()["csrfToken"]
+
+        # Invalid CSRF must still be rejected
+        bad_reg = cookieless.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": "forged-token"},
+            json={
+                "name": "Forged Partner",
+                "email": f"forged-{uuid.uuid4().hex[:6]}@example.test",
+                "password": "ValidPassword123!",
+                "role": "HOST",
+            },
+        )
+        self.assertEqual(bad_reg.status_code, 403)
+
+        # Valid signed CSRF succeeds even without session cookie and issues sessionToken
+        reg = cookieless.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf_token},
+            json={
+                "name": f"Incognito Host {uuid.uuid4().hex[:6]}",
+                "email": f"incognito-{uuid.uuid4().hex[:6]}@example.test",
+                "password": "ValidPassword123!",
+                "role": "HOST",
+            },
+        )
+        self.assertEqual(reg.status_code, 200)
+        reg_json = reg.get_json()
+        self.assertIn("sessionToken", reg_json)
+        bearer = reg_json["sessionToken"]
+
+        # Verify Bearer sessionToken authenticates /api/auth/me & /api/inventory without cookies
+        me_resp = cookieless.get("/api/auth/me", headers={"Authorization": f"Bearer {bearer}"})
+        self.assertEqual(me_resp.status_code, 200)
+        self.assertEqual(me_resp.get_json()["user"]["role"], "HOST")
+
+        inv_resp = cookieless.get("/api/inventory", headers={"Authorization": f"Bearer {bearer}"})
+        self.assertEqual(inv_resp.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

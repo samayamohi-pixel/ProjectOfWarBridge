@@ -917,5 +917,11 @@
   "Summary": "Summary",
   "daily": "daily",
   "weekly": "weekly",
-  "custom": "custom"
+  "custom": "custom",
+  "Create, review, and update your shelter or accommodation listings.": "Create, review, and update your shelter or accommodation listings.",
+  "Publish and manage food, healthcare, medical, legal, and transport services.": "Publish and manage food, healthcare, medical, legal, and transport services.",
+  "View active community crisis alerts and manage alerts published by your organization.": "View active community crisis alerts and manage alerts published by your organization.",
+  "Current public alerts": "Current public alerts",
+  "Account awaiting administrator verification": "Account awaiting administrator verification",
+  "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.": "Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock."
 }

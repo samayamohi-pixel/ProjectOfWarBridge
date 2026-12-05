@@ -200,6 +200,20 @@ test('provides live Resource Provider inventory AI, matching, and request worksp
   await expect(page.getByRole('region', { name: 'Partner management workspace' })).toBeHidden()
 })
 
+test('navigates all Service Provider sidebar sections cleanly', async ({ page }) => {
+  await register(page, 'Service Provider Hub', 'Host')
+  await expect(page.getByText('Account awaiting administrator verification')).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Service Provider navigation' })
+  await nav.getByRole('button', { name: 'My Services', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'My Services', exact: true })).toBeVisible()
+  await nav.getByRole('button', { name: 'Accommodations', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Accommodations', exact: true })).toBeVisible()
+  await nav.getByRole('button', { name: 'Alerts', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Alerts', exact: true })).toBeVisible()
+  await nav.getByRole('button', { name: 'Dashboard', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Service Provider Hub', exact: true })).toBeVisible()
+})
+
 test('provides live administrator intelligence, anomaly, assistant, verification AI, and report tools', async ({ page }) => {
   await signIn(page, 'Trust & Safety', 'Administrator', process.env.WARBRIDGE_E2E_ADMIN_EMAIL!, 'Admin Panel')
   await page.getByRole('navigation', { name: 'Administrator navigation' }).getByRole('button', { name: 'Anomaly Detection', exact: true }).click()

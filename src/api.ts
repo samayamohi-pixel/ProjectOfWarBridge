@@ -1,6 +1,21 @@
 import { joinApiUrl, resolveApiBaseUrl } from './apiBaseUrl'
 
 let csrfToken: string | null = null
+let sessionToken: string | null = (() => {
+  try {
+    return window.sessionStorage.getItem('warbridge_session_token')
+  } catch {
+    return null
+  }
+})()
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  if (sessionToken) {
+    headers.Authorization = `Bearer ${sessionToken}`
+  }
+  return headers
+}
 
 // This is the backend origin only. Database URLs belong exclusively in the
 // Flask environment and must never be exposed through Vite's VITE_* variables.
@@ -48,6 +63,7 @@ export const api = {
   async get<T>(path: string): Promise<T> {
     const response = await fetch(apiUrl(path), {
       credentials: 'include',
+      headers: authHeaders(),
     })
 
     return readResponse(response) as Promise<T>
@@ -62,10 +78,10 @@ export const api = {
     const response = await fetch(apiUrl(path), {
       method: 'POST',
       credentials: 'include',
-      headers: {
+      headers: authHeaders({
         'Content-Type': 'application/json',
         'X-CSRF-Token': token,
-      },
+      }),
       body: JSON.stringify(body),
     })
 
@@ -81,10 +97,10 @@ export const api = {
     const response = await fetch(apiUrl(path), {
       method: 'PATCH',
       credentials: 'include',
-      headers: {
+      headers: authHeaders({
         'Content-Type': 'application/json',
         'X-CSRF-Token': token,
-      },
+      }),
       body: JSON.stringify(body),
     })
 
@@ -98,5 +114,18 @@ export const api = {
 
   setCsrfToken(token: string) {
     csrfToken = token
+  },
+
+  setSessionToken(token: string | null) {
+    sessionToken = token
+    try {
+      if (token) {
+        window.sessionStorage.setItem('warbridge_session_token', token)
+      } else {
+        window.sessionStorage.removeItem('warbridge_session_token')
+      }
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
   },
 }

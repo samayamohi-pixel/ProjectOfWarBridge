@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from flask import Flask, Response, g, has_request_context, jsonify, request, session
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -623,8 +624,9 @@ def setup():
     g.request_id_context_token = REQUEST_ID_CONTEXT.set(request_id)
     if request.endpoint not in ("root", "health_live", "health_ready"):
         init_db()
-    if "csrf_token" not in session:
-        session["csrf_token"] = secrets.token_urlsafe(32)
+    g.had_session_csrf = "csrf_token" in session
+    if not g.had_session_csrf:
+        session["csrf_token"] = _csrf_serializer().dumps(secrets.token_urlsafe(16))
 
 
 @app.teardown_request
@@ -675,16 +677,46 @@ def handle_unexpected_error(error):
     return api_error_response(500, API_ERROR_MESSAGES[500])
 
 
+def _csrf_serializer():
+    return URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="warbridge-csrf")
+
+
+def _session_serializer():
+    return URLSafeTimedSerializer(app.config["SECRET_KEY"], salt="warbridge-session")
+
+
+def issue_session_token(user_id):
+    return _session_serializer().dumps({"uid": int(user_id)})
+
+
 def require_csrf():
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         supplied = request.headers.get("X-CSRF-Token") or (request.get_json(silent=True) or {}).get("_csrf")
-        if not supplied or not secrets.compare_digest(supplied, session.get("csrf_token", "")):
+        if not supplied:
+            return jsonify({"error": "Invalid CSRF token"}), 403
+        if getattr(g, "had_session_csrf", False):
+            if not secrets.compare_digest(supplied, session.get("csrf_token", "")):
+                return jsonify({"error": "Invalid CSRF token"}), 403
+            return None
+        try:
+            _csrf_serializer().loads(supplied, max_age=14400)
+        except (BadSignature, SignatureExpired):
             return jsonify({"error": "Invalid CSRF token"}), 403
     return None
 
 
 def current_user():
     user_id = session.get("user_id")
+    if not user_id:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:].strip()
+            if token:
+                try:
+                    payload = _session_serializer().loads(token, max_age=604800)
+                    user_id = payload.get("uid") if isinstance(payload, dict) else None
+                except (BadSignature, SignatureExpired):
+                    user_id = None
     if not user_id:
         return None
     return get_db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
@@ -1119,9 +1151,13 @@ def register():
     db.commit()
     session.clear()
     session["user_id"] = cur.lastrowid
-    session["csrf_token"] = secrets.token_urlsafe(32)
+    session["csrf_token"] = _csrf_serializer().dumps(secrets.token_urlsafe(16))
     user = db.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone()
-    return jsonify({"user": public_user(user), "csrfToken": session["csrf_token"]})
+    return jsonify({
+        "user": public_user(user),
+        "csrfToken": session["csrf_token"],
+        "sessionToken": issue_session_token(user["id"]),
+    })
 
 
 @app.post("/api/auth/login")
@@ -1188,7 +1224,7 @@ def login():
         return jsonify({"error": "Account blocked"}), 403
     session.clear()
     session["user_id"] = user["id"]
-    session["csrf_token"] = secrets.token_urlsafe(32)
+    session["csrf_token"] = _csrf_serializer().dumps(secrets.token_urlsafe(16))
     log_event(
         logging.INFO,
         "login_succeeded",
@@ -1197,7 +1233,11 @@ def login():
         role=user["role"],
         outcome="allowed",
     )
-    return jsonify({"user": public_user(user), "csrfToken": session["csrf_token"]})
+    return jsonify({
+        "user": public_user(user),
+        "csrfToken": session["csrf_token"],
+        "sessionToken": issue_session_token(user["id"]),
+    })
 
 
 @app.post("/api/auth/logout")

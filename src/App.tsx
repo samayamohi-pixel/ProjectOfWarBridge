@@ -779,7 +779,10 @@ export default function App() {
   useEffect(() => {
     void api.get<{ user: AuthUser | null }>('/api/auth/me')
       .then(({ user }) => {
-        if (!user) return
+        if (!user) {
+          api.setSessionToken(null)
+          return
+        }
         setAuthUser(user)
         setView(user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : user.role === 'ADMIN' ? 'admin' : 'displaced')
         loadRoleData(user)
@@ -1133,12 +1136,13 @@ export default function App() {
     event.preventDefault()
     setAuthError('')
     setAuthBusy(true)
-    void api.post<{ user: AuthUser; csrfToken: string }>('/api/auth/login', {
+    void api.post<{ user: AuthUser; csrfToken: string; sessionToken?: string }>('/api/auth/login', {
       identity: authIdentity,
       password: authPassword,
       role: authRole,
-    }).then(({ user, csrfToken }) => {
+    }).then(({ user, csrfToken, sessionToken }) => {
       api.setCsrfToken(csrfToken)
+      if (sessionToken) api.setSessionToken(sessionToken)
       setAuthUser(user)
       setAuthPassword('')
       setShowAuthPassword(false)
@@ -1159,14 +1163,15 @@ export default function App() {
     event.preventDefault()
     setAuthError('')
     setAuthBusy(true)
-    void api.post<{ user: AuthUser; csrfToken: string }>('/api/auth/register', {
+    void api.post<{ user: AuthUser; csrfToken: string; sessionToken?: string }>('/api/auth/register', {
       name: authIdentity,
       email: authEmail,
       password: authPassword,
       role: authRole,
       gender: authGender || undefined,
-    }).then(({ user, csrfToken }) => {
+    }).then(({ user, csrfToken, sessionToken }) => {
       api.setCsrfToken(csrfToken)
+      if (sessionToken) api.setSessionToken(sessionToken)
       setAuthUser(user)
       setAuthPassword('')
       setShowAuthPassword(false)
@@ -1337,16 +1342,12 @@ export default function App() {
       return
     }
     if ((role === 'ngo' || role === 'host') && ['Dashboard', 'Inventory', 'Incoming Requests', 'Matching & Allocation', 'SOS Queue', 'Shelters', 'Services', 'Alerts', 'Reports', 'Settings', 'My Services', 'Accommodations', 'Medical Support', 'Transport / Distribution'].includes(label)) {
+      if (label === 'Settings') {
+        open('settings')
+        return
+      }
       setProviderSection(label as ProviderSection)
       if (label === 'SOS Queue') open('sos-queue')
-      if (label === 'Settings') {
-        setProviderSection('Dashboard')
-        open('settings')
-      }
-      if (['Shelters', 'Services', 'Alerts', 'My Services', 'Accommodations'].includes(label)) {
-        setProviderSection('Dashboard')
-        partnerWorkspaceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
       return
     }
     if ((role === 'ngo' || role === 'host') && ['Shelters', 'Services', 'Accommodations'].includes(label)) {
@@ -1647,8 +1648,8 @@ export default function App() {
         <div className="workspace-page-heading"><div><span className="section-kicker">{t("Provider operations")}</span><h2 id="provider-page-title">{t("Incoming Requests")}</h2><p>{t("AI-enriched shelter, accommodation, SOS, and civilian supply requests with extracted category, quantity, urgency, and duplicate warnings.")}</p></div></div>
         <div className="request-filters data-filters">
           <label><span>{t("Search requests")}</span><input aria-label={t("Search incoming requests")} value={requestSearch} onChange={event => setRequestSearch(event.target.value)}/></label>
-          <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status}>{t(status)}</option>)}</select></label>
-          <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
+          <label><span>{t("Status")}</span><select aria-label={t("Filter requests by status")} value={requestStatusFilter} onChange={event => setRequestStatusFilter(event.target.value)}><option value="all">{t("All statuses")}</option>{requestStatuses.map(status => <option key={status} value={status}>{t(status)}</option>)}</select></label>
+          <label><span>{t("Category")}</span><select aria-label={t("Filter requests by category")} value={requestCategoryFilter} onChange={event => setRequestCategoryFilter(event.target.value)}><option value="all">{t("All categories")}</option>{requestCategories.map(category => <option key={category} value={category}>{t(category === 'sos' ? 'SOS' : category === 'shelter' ? 'Shelter' : 'Accommodation')}</option>)}</select></label>
         </div>
         <div className="provider-request-list">{renderProviderRequests(filteredIncomingRequests)}</div>
         {incomingResourceRequests.length > 0 && <div className="surface ai-list-card"><h3>{t("AI-analyzed civilian supply requests")}</h3>{incomingResourceRequests.map(rr => <article className="listing provider-request-card" key={`rr-${rr.id}`}>
@@ -1683,6 +1684,68 @@ export default function App() {
           <article className="integration-card"><h3>{t("Incoming requests")}</h3><strong className="integration-metric">{formatNumber(requests.length + incomingResourceRequests.length)}</strong></article>
         </div>
         {providerCapacity && <div className="surface ai-list-card"><h3>{t("Service & capacity summary")}</h3><p>{providerCapacity.summary}</p>{providerCapacity.capacity_warnings.map(w => <p key={`${w.facility_type}-${w.id}`}><strong>{w.name}</strong>{': '}{w.detail}</p>)}</div>}
+      </section>
+    }
+    if (providerSection === 'Shelters' || providerSection === 'Accommodations') {
+      const targetType = providerSection === 'Accommodations' ? 'accommodation' : 'shelter'
+      const matchingOwned = ownedListings.filter(listing => listing.listing_type === targetType)
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t(authUser?.role === 'HOST' ? 'Service Provider' : 'Resource Provider')}</span><h2 id="provider-page-title">{t(providerSection)}</h2><p>{t("Create, review, and update your shelter or accommodation listings.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
+        <form className="surface post-alert" onSubmit={createPartnerListing}><h3>{authUser?.role === 'HOST' ? t("List accommodation") : t("List a shelter")}</h3><div className="modal-form"><label>{t("City")}<input required value={listingCity} onChange={event => setListingCity(event.target.value)}/></label><label>{t("Area")}<input required value={listingArea} onChange={event => setListingArea(event.target.value)}/></label>{authUser?.role === 'NGO' && <label>{t("Phone")}<input required type="tel" autoComplete="tel" maxLength={40} value={listingPhone} onChange={event => setListingPhone(event.target.value)}/></label>}<label>{t("Address")}{' '}<span>{t("(private until accepted)")}</span><input value={listingAddress} onChange={event => setListingAddress(event.target.value)}/></label><label>{authUser?.role === 'HOST' ? t("Rooms available") : t("Beds available")}<input required min="1" type="number" value={listingCapacity} onChange={event => setListingCapacity(event.target.value)}/></label><button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Submit for review")}</button>{!authUser?.verified && <small>{t("Administrator verification is required before listing.")}</small>}</div></form>
+        {matchingOwned.length ? matchingOwned.map(listing => <form className="surface post-alert" key={`sec-${listing.listing_type}-${listing.id}`} onSubmit={event => updateOwnedListing(event, listing)}>
+          <h3>{t("Edit")}{' '}{listing.listing_type}{t(":")}{' '}{listing.name || listing.area}</h3>
+          <span className={listing.verified && !listing.blocked ? 'verified-tag' : 'pending-tag'}>{listing.blocked ? t("Blocked") : listing.closed ? t("Closed") : listing.verified ? t("Public") : t("Pending admin review")}</span>
+          {listing.listing_type !== 'accommodation' && <label>{t("Name")}<input name="name" required defaultValue={listing.name}/></label>}
+          <label>{t("City")}<input name="city" required defaultValue={listing.city}/></label>
+          <label>{t("Area")}<input name="area" required defaultValue={listing.area}/></label>
+          <label>{t("Address")}<input name="address" defaultValue={listing.address}/></label>
+          {listing.listing_type === 'shelter' && <><label>{t("Phone")}<input name="phone" defaultValue={listing.phone}/></label><label>{t("Beds available")}<input name="beds_available" required type="number" min="0" defaultValue={listing.beds_available}/></label></>}
+          {listing.listing_type === 'accommodation' && <><label>{t("Rooms")}<input name="rooms" required type="number" min="1" defaultValue={listing.rooms}/></label><label>{t("Description")}<textarea name="description" defaultValue={listing.description}/></label></>}
+          <div className="button-row"><button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Save changes")}</button><button className="outline-button" type="button" onClick={() => changeListingStatus(listing)} disabled={!authUser?.verified}>{listing.closed ? t("Reopen listing") : t("Close listing")}</button></div>
+        </form>) : <p className="empty-state">{t("No listings are managed by this account yet.")}</p>}
+      </section>
+    }
+    if (providerSection === 'Services') {
+      const myServices = ownedListings.filter(listing => listing.listing_type === 'service')
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t("Resource Provider")}</span><h2 id="provider-page-title">{t("Services")}</h2><p>{t("Publish and manage food, healthcare, medical, legal, and transport services.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
+        <form className="surface post-alert" onSubmit={createService}>
+          <h3>{t("List a food or healthcare service")}</h3>
+          <div className="modal-form">
+            <label>{t("Service name")}<input required value={serviceName} onChange={event => setServiceName(event.target.value)}/></label>
+            <label>{t("Category")}<select value={serviceCategory} onChange={event => setServiceCategory(event.target.value)}><option value="Food">{t("Food")}</option><option value="Healthcare">{t("Healthcare")}</option><option value="Medical">{t("Medical")}</option><option value="Legal">{t("Legal")}</option><option value="Transport">{t("Transport")}</option><option value="Other">{t("Other")}</option></select></label>
+            <label>{t("City")}<input required value={serviceCity} onChange={event => setServiceCity(event.target.value)}/></label>
+            <label>{t("Opening hours")}<input value={serviceHours} onChange={event => setServiceHours(event.target.value)}/></label>
+            <label>{t("Contact")}<input value={serviceContact} onChange={event => setServiceContact(event.target.value)}/></label>
+            <label>{t("Address")}<input value={serviceAddress} onChange={event => setServiceAddress(event.target.value)}/></label>
+            <button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Submit service for review")}</button>
+          </div>
+        </form>
+        {myServices.length ? myServices.map(listing => <form className="surface post-alert" key={`svc-${listing.id}`} onSubmit={event => updateOwnedListing(event, listing)}>
+          <h3>{listing.name}</h3>
+          <span className={listing.verified && !listing.blocked ? 'verified-tag' : 'pending-tag'}>{listing.blocked ? t("Blocked") : listing.closed ? t("Closed") : listing.verified ? t("Public") : t("Pending admin review")}</span>
+          <label>{t("Name")}<input name="name" required defaultValue={listing.name}/></label>
+          <label>{t("Category")}<select name="category" defaultValue={listing.category}><option value="Food">{t("Food")}</option><option value="Healthcare">{t("Healthcare")}</option><option value="Medical">{t("Medical")}</option><option value="Legal">{t("Legal")}</option><option value="Transport">{t("Transport")}</option><option value="Other">{t("Other")}</option></select></label>
+          <label>{t("City")}<input name="city" required defaultValue={listing.city}/></label>
+          <label>{t("Opening hours")}<input name="opening_hours" defaultValue={listing.opening_hours}/></label>
+          <label>{t("Contact")}<input name="contact" defaultValue={listing.contact}/></label>
+          <label>{t("Address")}<input name="address" defaultValue={listing.address}/></label>
+          <div className="button-row"><button className="accept-button" type="submit" disabled={!authUser?.verified}>{t("Save changes")}</button><button className="outline-button" type="button" onClick={() => changeListingStatus(listing)} disabled={!authUser?.verified}>{listing.closed ? t("Reopen listing") : t("Close listing")}</button></div>
+        </form>) : <p className="empty-state">{t("No listings are managed by this account yet.")}</p>}
+      </section>
+    }
+    if (providerSection === 'Alerts') {
+      return <section className="provider-workspace-page" aria-labelledby="provider-page-title">
+        <div className="workspace-page-heading"><div><span className="section-kicker">{t(authUser?.role === 'HOST' ? 'Service Provider' : 'Resource Provider')}</span><h2 id="provider-page-title">{t("Alerts")}</h2><p>{t("View active community crisis alerts and manage alerts published by your organization.")}</p></div><button className="outline-button" type="button" onClick={() => setProviderSection('Dashboard')}>{t("Back to dashboard")}</button></div>
+        {authUser?.role === 'NGO' && <form className="surface post-alert" onSubmit={postAlert}>
+          <h3>{t("Post a community alert")}</h3>
+          <label>{t("Title")}<input required maxLength={200} value={alertTitle} onChange={event => setAlertTitle(event.target.value)}/></label>
+          <label>{t("Message")}<textarea required maxLength={2000} value={alertText} onChange={event => setAlertText(event.target.value)} placeholder={t("Type your message...")}/></label>
+          <label>{t("Type")}<select value={alertType} onChange={event => setAlertType(event.target.value)}><option value="Warning">{t("Warning")}</option><option value="Food">{t("Food")}</option><option value="Shelter">{t("Shelter")}</option><option value="Medical">{t("Medical")}</option></select></label>
+          <label>{t("Expires at")}{' '}<span>{t("(optional)")}</span><input type="datetime-local" value={alertExpiresAt} onChange={event => setAlertExpiresAt(event.target.value)}/></label>
+          <button className="accept-button" type="submit" disabled={!authUser.verified}>{t("Post alert")}</button>
+        </form>}
+        <div className="surface ai-list-card"><h3>{t("Current public alerts")}</h3>{alerts.length ? alerts.map(a => <article className="listing" key={`pub-a-${a.id}`}><span className="verified-tag">{t(a.type)} {'·'} {a.partner_name}</span><h4>{a.title}</h4><p>{a.message}</p></article>) : <p className="empty-state">{t("There are no current community alerts.")}</p>}</div>
       </section>
     }
     if (['My Services', 'Medical Support', 'Transport / Distribution'].includes(providerSection)) {
@@ -1945,7 +2008,9 @@ export default function App() {
     <section className="panel dashboard red" hidden={view !== 'ngo' && view !== 'host'} aria-label={authUser?.role === 'HOST' ? t("Service Provider dashboard") : t("Resource Provider dashboard")}>
       <div className="dashboard-landscape"/><div className="orbital orbital-one"/>
       <Sidebar role={authUser?.role === 'HOST' ? 'host' : 'ngo'} items={authUser?.role === 'HOST' ? serviceProviderNavigation : resourceProviderNavigation}/>
-      <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div>            <div className="welcome" hidden={providerSection !== 'Dashboard'}><div><h2>{authUser?.role === 'HOST' ? t("Service Provider Hub") : t("Resource Provider Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p>{authUser?.role === 'HOST' && <p className="provider-type-note">{t("Provider type")}{t(":")} {' '}{t(serviceProviderType)} {' '}{t("·")}{' '}{t("This selection is not saved by the backend.")}</p>}</div></div>
+      <div className="dashboard-main ngo-main"><div className="topbar"><span className="workspace-label">{t("PARTNER WORKSPACE")}</span><Profile name={authUser?.name || 'Partner'} initial={(authUser?.name || 'P').slice(0, 1).toUpperCase()}/></div>
+      {authUser && !authUser.verified && <div className="integration-notice" role="status"><Icon name="shield"/><div><strong>{t("Account awaiting administrator verification")}</strong><p>{t("Your partner account is currently in read-only mode. Submit verification details below or wait for an administrator to approve your account so listing, inventory, and request actions unlock.")}</p></div></div>}
+      <div className="welcome" hidden={providerSection !== 'Dashboard'}><div><h2>{authUser?.role === 'HOST' ? t("Service Provider Hub") : t("Resource Provider Dashboard")}</h2><p>{t("Provide help. Make a difference.")}</p>{authUser?.role === 'HOST' && <p className="provider-type-note">{t("Provider type")}{t(":")} {' '}{t(serviceProviderType)} {' '}{t("·")}{' '}{t("This selection is not saved by the backend.")}</p>}</div></div>
       <div className="stats-grid ngo-stats" hidden={providerSection !== 'Dashboard'}><div className="stat"><span className="stat-icon violet"><Icon name="home" size={31}/></span><div><strong>{roleDataMetric(ownedListings.filter(listing => listing.listing_type === (authUser?.role === 'HOST' ? 'accommodation' : 'shelter') && listing.verified && !listing.blocked && !listing.closed).reduce((total, listing) => total + (authUser?.role === 'HOST' ? listing.rooms_available || 0 : listing.beds_available || 0), 0))}</strong><small>{authUser?.role === 'HOST' ? t("Available rooms") : t("Available beds")}</small></div></div><div className="stat"><span className="stat-icon lime"><Icon name="people" size={31}/></span><div><strong>{roleDataMetric(requests.filter(request => !request.sos && request.status === 'Pending').length)}</strong><small>{t("Pending requests")}</small></div></div><div className="stat"><span className="stat-icon danger"><Icon name={authUser?.role === 'HOST' ? 'check' : 'alert'} size={31}/></span><div><strong>{roleDataMetric(authUser?.role === 'HOST' ? requests.filter(request => !request.sos && request.status === 'Accepted').length : requests.filter(request => request.sos && !request.accepted).length)}</strong><small>{authUser?.role === 'HOST' ? t("Accepted requests") : t("Unclaimed SOS")}</small></div></div></div>
       <div className="surface inventory-status" hidden={providerSection !== 'Dashboard'}>
           <div className="section-heading">
@@ -2196,7 +2261,10 @@ export default function App() {
       }}><label>{t("Listing type")}<select name="listing_type"><option value="shelter">{t("Shelter")}</option><option value="accommodation">{t("Accommodation")}</option><option value="service">{t("Service")}</option></select></label><label>{t("Listing ID")}<input required name="listing_id" type="number" min="1" step="1" placeholder={t("ID shown on the listing")}/></label><label>{t("What happened?")}<textarea required name="reason" minLength={5} placeholder={t("Describe your concern (at least 5 characters)")}/></label><button className="primary" type="submit">{t("Submit report")}{' '}<Icon name="arrow" size={16}/></button></form></>}
       {modal === 'audit' && <><h2 id="modal-title">{t("Trust & safety activity")}</h2><p className="modal-intro">{t("Administrative actions are recorded in the audit history.")}</p>{auditEntries.length ? auditEntries.map((entry, index) => <article className="listing" key={`${entry.action}-${entry.target_id}-${index}`}><strong>{entry.action}</strong><p>{entry.target_type || t("system")} {entry.target_id ? `#${entry.target_id}` : ''}</p><small>{formatDate(entry.created_at, true)}</small></article>) : <p className="empty-state">{t("No administrative activity recorded.")}</p>}</>}
       {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through human-led support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t(language === 'en' ? 'English' : language === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${t(displayRoleName(authUser.role))}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
-        void api.post('/api/auth/logout').then(() => api.resetCsrf()).then(() => {
+        void api.post('/api/auth/logout').finally(() => {
+          api.setSessionToken(null)
+          return api.resetCsrf()
+        }).then(() => {
           setAuthUser(null)
           setProviderSection('Dashboard')
           setAdminSection('Dashboard')
