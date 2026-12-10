@@ -3,11 +3,7 @@ import { createOperationId, getActiveAccountKey, saveOperation, setActiveAccount
 
 let csrfToken: string | null = null
 let sessionToken: string | null = (() => {
-  try {
-    return window.sessionStorage.getItem('warbridge_session_token')
-  } catch {
-    return null
-  }
+  try { return window.sessionStorage.getItem('warbridge_session_token') } catch { return null }
 })()
 
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -42,7 +38,23 @@ async function readResponse(response: Response) {
   return data
 }
 
+function isSafeOfflineMutation(path: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE') {
+  if (path.startsWith('/api/auth/') || path.startsWith('/api/admin/') || path.startsWith('/api/ai/')) return false
+  if (path === '/api/sms/incoming' || path === '/api/missed-call/incoming') return false
+  if (method === 'DELETE') return false
+  return (
+    path === '/api/sos' ||
+    /^\/api\/sos\/[^/]+\/(?:claim|escalate|resolve)$/.test(path) ||
+    /^\/api\/requests(?:\/[^/]+)?(?:\/[^/]+)?$/.test(path) ||
+    /^\/api\/resource-requests(?:\/[^/]+)?(?:\/[^/]+)?$/.test(path) ||
+    /^\/api\/inventory(?:\/[^/]+)?$/.test(path) ||
+    /^\/api\/listings\/[^/]+\/[^/]+(?:\/[^/]+)?$/.test(path) ||
+    /^\/api\/(shelters|accommodations|services|alerts|ratings|reports)(?:\/[^/]+)?(?:\/[^/]+)?$/.test(path)
+  )
+}
+
 async function queueMutation(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body: Record<string, unknown> = {}) {
+  if (!isSafeOfflineMutation(path, method)) throw new Error('This action requires an online secure session and will not be queued offline.')
   const operationId = createOperationId()
   const now = new Date().toISOString()
   await saveOperation({
@@ -56,7 +68,8 @@ async function queueMutation(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: 
     status: 'pending',
     attempts: 0,
   })
-  window.dispatchEvent(new CustomEvent('warbridge:offline-operation-saved', { detail: { operationId } }))
+  window.dispatchEvent(new CustomEvent('warbridge:offline-operation-saved', { detail: { operationId, path } }))
+  if (path === '/api/sos') window.dispatchEvent(new CustomEvent('warbridge:offline-sos-queued', { detail: { operationId } }))
   return { ok: true, offlineQueued: true, operationId }
 }
 
@@ -85,17 +98,11 @@ export const api = {
     })
     return readResponse(response) as Promise<T>
   },
-  async resetCsrf() {
-    csrfToken = null
-    await ensureCsrf()
-  },
+  async resetCsrf() { csrfToken = null; await ensureCsrf() },
   setCsrfToken(token: string) { csrfToken = token },
   setSessionToken(token: string | null) {
     sessionToken = token
-    try {
-      if (token) window.sessionStorage.setItem('warbridge_session_token', token)
-      else window.sessionStorage.removeItem('warbridge_session_token')
-    } catch {}
+    try { if (token) window.sessionStorage.setItem('warbridge_session_token', token); else window.sessionStorage.removeItem('warbridge_session_token') } catch {}
   },
   setAccountKey(accountKey: string | null) { setActiveAccountKey(accountKey) },
 }

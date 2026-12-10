@@ -1,5 +1,5 @@
-const CACHE_NAME = 'warbridge-shell-v1';
-const APP_SHELL = ['/'];
+const CACHE_NAME = 'warbridge-shell-v2';
+const APP_SHELL = ['/', '/manifest.webmanifest', '/warbridge-icon.svg', '/favicon.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
@@ -16,18 +16,18 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => {
+    event.respondWith(fetch(request).then(response => {
+      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
+      return response;
+    }).catch(async () => {
       const cache = await caches.open(CACHE_NAME);
-      return (await cache.match('/')) || Response.redirect('/');
+      return (await cache.match(request)) || (await cache.match('/')) || new Response('Offline', { status: 503 });
     }));
     return;
   }
 
   event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-    if (response.ok) {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-    }
+    if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
     return response;
   }).catch(() => cached)));
 });
