@@ -169,7 +169,7 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
                         "SELECT version FROM schema_migrations ORDER BY version"
                     ).fetchall()
                 ],
-                [1, 2, 3, 4, 5, 6],
+                [1, 2, 3, 4, 5, 6, 7, 8],
             )
             indexes = {
                 row["indexname"]
@@ -187,6 +187,7 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
                     "idx_services_verification_block",
                     "idx_alerts_expires_at",
                     "idx_audit_log_created_at",
+                    "idx_offline_operations_user",
                     "idx_notifications_request_status",
                     "idx_inventory_items_provider",
                     "idx_inventory_movements_item",
