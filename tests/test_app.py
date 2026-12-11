@@ -185,8 +185,41 @@ class WarBridgeApiTests(unittest.TestCase):
         response = self.client.get("/api/internal/metrics")
         self.assertEqual(response.status_code, 200)
         self.assertIn("warbridge_users_total", response.text)
-        self.assertIn("warbridge_database_schema_version 6", response.text)
+        self.assertIn("warbridge_database_schema_version 8", response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_offline_operation_replays_successful_response_without_duplicate_sos(self):
+        operation_id = str(uuid.uuid4())
+        payload = {
+            "name": "Offline Resident",
+            "phone": "+919876543210",
+            "location": "Test Area",
+            "message": "Need urgent help",
+            "offline_operation_id": operation_id,
+        }
+        headers = {**self.csrf, "X-WarBridge-Operation-ID": operation_id}
+        first = self.client.post("/api/sos", headers=headers, json=payload)
+        second = self.client.post("/api/sos", headers=headers, json=payload)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(second.get_json(), first.get_json())
+        with app.app_context():
+            count = get_db().execute(
+                "SELECT COUNT(*) AS count FROM help_requests WHERE is_sos=1 AND message=?",
+                (payload["message"],),
+            ).fetchone()["count"]
+        self.assertEqual(count, 1)
+
+    def test_offline_operation_id_cannot_be_reused_for_another_path(self):
+        operation_id = str(uuid.uuid4())
+        payload = {"offline_operation_id": operation_id}
+        headers = {**self.csrf, "X-WarBridge-Operation-ID": operation_id}
+        first = self.client.post("/api/sos", headers=headers, json={**payload, "phone": "+919876543210"})
+        conflict = self.client.post("/api/requests", headers=headers, json=payload)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(conflict.status_code, 409)
 
     def test_not_found_error_handler_returns_correlation_id(self):
         response = self.client.get(
@@ -239,7 +272,7 @@ class WarBridgeApiTests(unittest.TestCase):
                 db.execute(
                     "SELECT MAX(version) AS version FROM schema_migrations"
                 ).fetchone()["version"],
-                6,
+                8,
             )
 
     def test_partner_verification_records_states_notes_and_expiry(self):
@@ -551,6 +584,77 @@ class WarBridgeApiTests(unittest.TestCase):
         )
         self.assertEqual(login.status_code, 200)
         self.assertEqual(login.get_json()["user"]["role"], "NGO")
+
+    def test_logout_revokes_bearer_session_token(self):
+        result = self.client.post(
+            "/api/auth/register",
+            headers=self.csrf,
+            json={
+                "name": "Revocable User",
+                "email": f"revocable-{uuid.uuid4().hex}@example.test",
+                "password": "strong-password-12",
+                "role": "DISPLACED",
+            },
+        )
+        self.assertEqual(result.status_code, 200)
+        session_token = result.get_json()["sessionToken"]
+
+        cookieless = app.test_client(use_cookies=False)
+        self.assertEqual(
+            cookieless.get(
+                "/api/auth/me",
+                headers={"Authorization": f"Bearer {session_token}"},
+            ).status_code,
+            200,
+        )
+        logout = self.client.post(
+            "/api/auth/logout",
+            headers={
+                "X-CSRF-Token": result.get_json()["csrfToken"],
+                "Authorization": f"Bearer {session_token}",
+            },
+        )
+        self.assertEqual(logout.status_code, 200)
+        self.assertEqual(
+            cookieless.get(
+                "/api/auth/me",
+                headers={"Authorization": f"Bearer {session_token}"},
+            ).get_json()["user"],
+            None,
+        )
+
+    def test_registration_rate_limit_rejects_abuse(self):
+        cookieless = app.test_client(use_cookies=False)
+        csrf = cookieless.get("/api/csrf").get_json()["csrfToken"]
+        responses = [
+            cookieless.post(
+                "/api/auth/register",
+                headers={"X-CSRF-Token": csrf},
+                json={
+                    "name": f"Rate Limited {index}",
+                    "email": f"rate-{uuid.uuid4().hex}@example.test",
+                    "password": "strong-password-12",
+                    "role": "DISPLACED",
+                },
+            )
+            for index in range(20)
+        ]
+        self.assertTrue(all(response.status_code == 200 for response in responses))
+        limited = cookieless.post(
+            "/api/auth/register",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "name": "Rate Limited Final",
+                "email": f"rate-final-{uuid.uuid4().hex}@example.test",
+                "password": "strong-password-12",
+                "role": "DISPLACED",
+            },
+        )
+        self.assertEqual(limited.status_code, 429)
+
+    def test_api_responses_are_not_cacheable(self):
+        response = self.client.get("/api/public/shelters")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
 
     def test_registration_validates_email_and_password_length(self):
         for email, password in (

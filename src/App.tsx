@@ -789,6 +789,7 @@ export default function App() {
           api.setSessionToken(null)
           return
         }
+        api.setAccountKey(`user:${user.id}`)
         setAuthUser(user)
         setView(user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : user.role === 'ADMIN' ? 'admin' : 'displaced')
         loadRoleData(user)
@@ -1176,6 +1177,7 @@ export default function App() {
     }).then(({ user, csrfToken, sessionToken }) => {
       api.setCsrfToken(csrfToken)
       if (sessionToken) api.setSessionToken(sessionToken)
+      api.setAccountKey(`user:${user.id}`)
       setAuthUser(user)
       setAuthPassword('')
       setShowAuthPassword(false)
@@ -1206,6 +1208,7 @@ export default function App() {
     }).then(({ user, csrfToken, sessionToken }) => {
       api.setCsrfToken(csrfToken)
       if (sessionToken) api.setSessionToken(sessionToken)
+      api.setAccountKey(`user:${user.id}`)
       setAuthUser(user)
       setAuthPassword('')
       setShowAuthPassword(false)

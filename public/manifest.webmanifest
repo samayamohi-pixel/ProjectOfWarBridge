@@ -1,0 +1,13 @@
+{
+  "name": "WarBridge",
+  "short_name": "WarBridge",
+  "description": "Community-led crisis coordination",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2f3159",
+  "icons": [
+    { "src": "/warbridge-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

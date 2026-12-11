@@ -54,7 +54,7 @@ from verification_adapter import (
 
 
 APP_ENV = os.getenv("WARBRIDGE_ENV", "production").strip().lower()
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 8
 PROCESS_STARTED_AT = time.monotonic()
 REQUEST_ID_PATTERN = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-"
@@ -259,6 +259,8 @@ def security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if request.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
     if FRAME_ANCESTORS == ("'none'",):
         response.headers.setdefault("X-Frame-Options", "DENY")
     elif FRAME_ANCESTORS == ("'self'",):
@@ -1028,6 +1030,18 @@ def init_db():
             status TEXT NOT NULL DEFAULT 'Processed',
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS offline_operations (
+            operation_id TEXT PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id),
+            method TEXT NOT NULL,
+            path TEXT NOT NULL,
+            status_code INTEGER,
+            response_body TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_offline_operations_user
+            ON offline_operations(user_id, updated_at);
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
             applied_at TEXT NOT NULL
@@ -1122,6 +1136,29 @@ def init_db():
             """
         )
         db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(6,?)", (utcnow(),))
+        current_version = 6
+    if current_version < 7:
+        ensure_column(db, "users", "auth_token_version", "INTEGER NOT NULL DEFAULT 0")
+        db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(7,?)", (utcnow(),))
+        current_version = 7
+    if current_version < 8:
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS offline_operations (
+                operation_id TEXT PRIMARY KEY,
+                user_id INTEGER REFERENCES users(id),
+                method TEXT NOT NULL,
+                path TEXT NOT NULL,
+                status_code INTEGER,
+                response_body TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_offline_operations_user
+                ON offline_operations(user_id, updated_at);
+            """
+        )
+        db.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(8,?)", (utcnow(),))
     db.commit()
 
     admin_email = os.getenv("WARBRIDGE_ADMIN_EMAIL")
@@ -1158,6 +1195,75 @@ def setup():
     g.had_session_csrf = "csrf_token" in session
     if not g.had_session_csrf:
         session["csrf_token"] = _csrf_serializer().dumps(secrets.token_urlsafe(16))
+    operation_id = request.headers.get("X-WarBridge-Operation-ID", "").strip()
+    if operation_id and request.method in ("POST", "PUT", "PATCH") and request.path.startswith("/api/"):
+        try:
+            parsed_operation_id = uuid.UUID(operation_id)
+        except (ValueError, AttributeError):
+            return api_error_response(400, "Invalid offline operation ID")
+        if str(parsed_operation_id) != operation_id.lower():
+            return api_error_response(400, "Invalid offline operation ID")
+        payload = request.get_json(silent=True) or {}
+        body_operation_id = payload.get("offline_operation_id")
+        if body_operation_id is not None and body_operation_id != operation_id:
+            return api_error_response(400, "Offline operation ID mismatch")
+        user = current_user()
+        user_id = user["id"] if user else None
+        db = get_db()
+        existing = db.execute(
+            "SELECT * FROM offline_operations WHERE operation_id=?",
+            (operation_id,),
+        ).fetchone()
+        if existing:
+            if (
+                existing["user_id"] != user_id
+                or existing["method"] != request.method
+                or existing["path"] != request.path
+            ):
+                return api_error_response(409, "Offline operation ID is already assigned to another request")
+            if existing["status_code"] is None:
+                return api_error_response(409, "Offline operation is still being processed")
+            response = Response(
+                existing["response_body"] or "{}",
+                status=existing["status_code"],
+                mimetype="application/json",
+            )
+            g.offline_operation_replay = True
+            return response
+        now = utcnow()
+        try:
+            db.execute(
+                """INSERT INTO offline_operations(
+                       operation_id,user_id,method,path,status_code,response_body,created_at,updated_at
+                   ) VALUES(?,?,?,?,NULL,NULL,?,?)""",
+                (operation_id, user_id, request.method, request.path, now, now),
+            )
+            db.commit()
+        except DatabaseIntegrityError:
+            db.rollback()
+            return api_error_response(409, "Offline operation is already being processed")
+        g.offline_operation_id = operation_id
+        g.offline_operation_user_id = user_id
+
+
+@app.after_request
+def persist_offline_operation(response):
+    operation_id = getattr(g, "offline_operation_id", None)
+    if operation_id and not getattr(g, "offline_operation_replay", False):
+        db = get_db()
+        response_body = response.get_data(as_text=True)
+        try:
+            json.loads(response_body)
+        except (TypeError, ValueError):
+            response_body = json.dumps({"error": "Unexpected server response"})
+        db.execute(
+            """UPDATE offline_operations
+               SET status_code=?,response_body=?,updated_at=?
+               WHERE operation_id=?""",
+            (response.status_code, response_body, utcnow(), operation_id),
+        )
+        db.commit()
+    return response
 
 
 @app.teardown_request
@@ -1217,7 +1323,14 @@ def _session_serializer():
 
 
 def issue_session_token(user_id):
-    return _session_serializer().dumps({"uid": int(user_id)})
+    user = get_db().execute(
+        "SELECT auth_token_version FROM users WHERE id=?", (user_id,)
+    ).fetchone()
+    if not user:
+        return None
+    return _session_serializer().dumps(
+        {"uid": int(user_id), "ver": int(user["auth_token_version"] or 0)}
+    )
 
 
 def require_csrf():
@@ -1238,19 +1351,32 @@ def require_csrf():
 
 def current_user():
     user_id = session.get("user_id")
+    auth = request.headers.get("Authorization", "")
+    bearer_authenticated = False
     if not user_id:
-        auth = request.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
             token = auth[7:].strip()
             if token:
                 try:
                     payload = _session_serializer().loads(token, max_age=604800)
                     user_id = payload.get("uid") if isinstance(payload, dict) else None
+                    bearer_authenticated = bool(user_id)
                 except (BadSignature, SignatureExpired):
                     user_id = None
     if not user_id:
         return None
-    return get_db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    user = get_db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not user:
+        return None
+    if bearer_authenticated:
+        token_version = payload.get("ver") if isinstance(payload, dict) else None
+        try:
+            token_version = int(token_version)
+        except (TypeError, ValueError):
+            return None
+        if token_version != int(user["auth_token_version"] or 0):
+            return None
+    return user
 
 
 def role_required(*roles):
@@ -1665,6 +1791,9 @@ def register():
         return jsonify({"error": "Enter a valid email and a password between 12 and 128 characters"}), 400
     if role not in ("DISPLACED", "HOST", "NGO"):
         return jsonify({"error": "Role must be Displaced, Host or NGO"}), 400
+    ip = request.remote_addr or "unknown"
+    if not allow_rate_limited_attempt("registration", ip, 20, 300):
+        return jsonify({"error": "Too many registration attempts. Try again later."}), 429
     db = get_db()
     if db.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone():
         return jsonify({"error": "An account already exists for this email"}), 409
@@ -1780,6 +1909,14 @@ def logout():
     denied = require_csrf()
     if denied:
         return denied
+    user = current_user()
+    if user:
+        db = get_db()
+        db.execute(
+            "UPDATE users SET auth_token_version=auth_token_version+1 WHERE id=?",
+            (user["id"],),
+        )
+        db.commit()
     session.clear()
     return jsonify({"ok": True})
 
