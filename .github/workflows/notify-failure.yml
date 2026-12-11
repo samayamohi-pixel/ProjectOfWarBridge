@@ -1,0 +1,50 @@
+name: Notify workflow failures
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  notify:
+    name: Notify Slack and Discord
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send failure notifications
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_URL: ${{ github.event.workflow_run.html_url }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH_NAME: ${{ github.event.workflow_run.head_branch }}
+          REPOSITORY: ${{ github.event.repository.full_name }}
+        run: |
+          set -euo pipefail
+          sent=0
+          summary="${WORKFLOW_NAME} failed for ${REPOSITORY} on ${BRANCH_NAME} (${COMMIT_SHA:0:7})"
+
+          if [ -n "${SLACK_WEBHOOK_URL}" ]; then
+            slack_payload=$(SUMMARY="${summary}" python3 -c 'import json, os; print(json.dumps({"text": os.environ["SUMMARY"] + "\\n" + os.environ["WORKFLOW_URL"]}))')
+            curl --fail-with-body --silent --show-error \
+              -H 'Content-Type: application/json' \
+              --data "${slack_payload}" "${SLACK_WEBHOOK_URL}"
+            sent=1
+          fi
+
+          if [ -n "${DISCORD_WEBHOOK_URL}" ]; then
+            discord_payload=$(SUMMARY="${summary}" python3 -c 'import json, os; print(json.dumps({"content": os.environ["SUMMARY"] + "\\n" + os.environ["WORKFLOW_URL"]}))')
+            curl --fail-with-body --silent --show-error \
+              -H 'Content-Type: application/json' \
+              --data "${discord_payload}" "${DISCORD_WEBHOOK_URL}"
+            sent=1
+          fi
+
+          if [ "${sent}" -eq 0 ]; then
+            echo 'No Slack or Discord webhook configured; skipping notification.'
+          fi
