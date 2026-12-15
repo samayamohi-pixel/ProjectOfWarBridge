@@ -945,6 +945,23 @@ export default function App() {
   useEffect(() => {
     loadPublicResources()
   }, [])
+  useEffect(() => {
+    if (!navigator.onLine) return
+    if (!apiShelters.length && !apiAccommodations.length && !apiServices.length && !alerts.length) return
+    try {
+      const savedAt = new Date().toISOString()
+      localStorage.setItem('warbridge_offline_pack_v1', JSON.stringify({
+        savedAt,
+        shelters: apiShelters,
+        accommodations: apiAccommodations,
+        services: apiServices,
+        alerts,
+      }))
+      setOfflinePackSavedAt(savedAt)
+    } catch {
+      // Offline caching is an enhancement; storage limits must not break the app.
+    }
+  }, [apiShelters, apiAccommodations, apiServices, alerts])
   const open = (value: Modal) => setModal(value)
   const submitSos = async () => {
     if (sosSubmittingRef.current || sosStatus === 'submitted') return
