@@ -10,6 +10,7 @@ import {
 } from './offlineStore';
 
 const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+const MAX_NETWORK_ATTEMPTS = 3;
 type SyncResult = { pending: number; submitted: number };
 let activeSync: Promise<SyncResult> | null = null;
 
@@ -33,6 +34,8 @@ export async function retryFailedOperation(id: string): Promise<void> {
   const operation = operations.find(item => item.id === id);
   if (!operation) return;
   operation.status = 'pending';
+  operation.attempts = 0;
+  operation.lastError = undefined;
   operation.updatedAt = new Date().toISOString();
   await updateOperation(operation);
   await synchronizePendingOperations(true);
@@ -101,13 +104,13 @@ async function synchronizePendingOperationsInternal(force = false): Promise<Sync
       await deleteOperation(operation.id);
       submitted += 1;
     } catch (error) {
-      operation.status = 'pending';
       operation.attempts += 1;
       operation.lastError = error instanceof Error ? error.message : 'Network interrupted';
+      operation.status = force || operation.attempts >= MAX_NETWORK_ATTEMPTS ? 'failed' : 'pending';
       operation.updatedAt = new Date().toISOString();
       await updateOperation(operation);
       // Leave the rest of the queue untouched when connectivity drops.
-      if (!navigator.onLine || error instanceof TypeError || (typeof DOMException !== 'undefined' && error instanceof DOMException)) break;
+      if (operation.status === 'failed' || !navigator.onLine || error instanceof TypeError || (typeof DOMException !== 'undefined' && error instanceof DOMException)) break;
     }
   }
 
