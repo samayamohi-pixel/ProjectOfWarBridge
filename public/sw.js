@@ -1,4 +1,4 @@
-const CACHE_NAME = 'warbridge-shell-v3';
+const CACHE_NAME = 'warbridge-shell-v4';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/warbridge-icon.svg', '/favicon.png'];
 
 async function cacheResponse(request, response) {
@@ -9,10 +9,25 @@ async function cacheResponse(request, response) {
   return response;
 }
 
+async function precacheAppShell() {
+  const cache = await caches.open(CACHE_NAME);
+  await Promise.allSettled(APP_SHELL.map(path => cache.add(path)));
+
+  // Vite emits content-hashed bundle names. Read the deployed HTML once so
+  // the first visit can cache the exact JS/CSS files needed for an offline
+  // reload, without hard-coding a build hash in this service worker.
+  const htmlResponse = await fetch('/');
+  if (!htmlResponse.ok) return;
+  const html = await htmlResponse.text();
+  const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+)["']/g)]
+    .map(match => match[1])
+    .filter(path => path.startsWith('/') && !path.startsWith('/api/') && path !== '/sw.js');
+  await Promise.allSettled([...new Set(assetPaths)].map(path => cache.add(path)));
+}
+
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_SHELL))
+    precacheAppShell()
       .then(() => self.skipWaiting()),
   );
 });
