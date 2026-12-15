@@ -18,6 +18,9 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // API reads use the account-aware IndexedDB layer in the app. Never put
+  // authenticated or private API responses in the shared shell cache.
+  if (url.pathname.startsWith('/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then(response => {
