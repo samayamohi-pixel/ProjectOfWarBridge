@@ -42,6 +42,10 @@ function isNetworkFailure(error: unknown) {
   return error instanceof TypeError || (typeof DOMException !== 'undefined' && error instanceof DOMException)
 }
 
+function isBackendUnavailable(error: unknown) {
+  return error instanceof ApiError && [404, 502, 503, 504].includes(error.status)
+}
+
 function isSafeOfflineMutation(path: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE') {
   if (path.startsWith('/api/auth/') || path.startsWith('/api/admin/') || path.startsWith('/api/ai/')) return false
   if (path === '/api/sms/incoming' || path === '/api/missed-call/incoming') return false
@@ -93,7 +97,7 @@ export const api = {
       })
       return readResponse(response) as Promise<T>
     } catch (error) {
-      if (isNetworkFailure(error) && isSafeOfflineMutation(path, 'POST')) {
+      if ((isNetworkFailure(error) || isBackendUnavailable(error)) && isSafeOfflineMutation(path, 'POST')) {
         return queueMutation('POST', path, body) as Promise<T>
       }
       throw error
@@ -110,7 +114,7 @@ export const api = {
       })
       return readResponse(response) as Promise<T>
     } catch (error) {
-      if (isNetworkFailure(error) && isSafeOfflineMutation(path, 'PATCH')) {
+      if ((isNetworkFailure(error) || isBackendUnavailable(error)) && isSafeOfflineMutation(path, 'PATCH')) {
         return queueMutation('PATCH', path, body) as Promise<T>
       }
       throw error

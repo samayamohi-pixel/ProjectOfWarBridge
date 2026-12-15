@@ -641,7 +641,9 @@ export default function App() {
         ...current,
         [resource]: {
           status: 'error',
-          message: error instanceof Error ? error.message : t(fallbacks[resource]),
+          message: isBackendUnavailable(error) || !navigator.onLine
+            ? t(fallbacks[resource])
+            : error instanceof Error ? error.message : t(fallbacks[resource]),
         },
       }))
     }
