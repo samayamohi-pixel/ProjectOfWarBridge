@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { api, ApiError } from './api'
 import { availableLanguages, useI18n } from './i18n'
+import { getOfflineFirstAidResult } from './offline/offlineContent'
 function matchesLocation(
   item: { city?: string | null; area?: string | null },
   query: string,
@@ -364,6 +365,21 @@ const displayRoleName = (role: AuthRole) => (
         : 'Administrator'
 )
 
+function readSavedOfflinePack() {
+  try {
+    const raw = localStorage.getItem('warbridge_offline_pack_v1')
+    return raw ? JSON.parse(raw) as {
+      savedAt?: string
+      shelters?: ApiShelter[]
+      accommodations?: ApiAccommodation[]
+      services?: ApiService[]
+      alerts?: ApiAlert[]
+    } : {}
+  } catch {
+    return {}
+  }
+}
+
 export default function App() {
   const { language, setLanguage, t, formatDate, formatNumber, formatPhone } = useI18n()
   const [view, setView] = useState<View>('home')
@@ -387,13 +403,14 @@ export default function App() {
   const [alertTitle, setAlertTitle] = useState('')
   const [alertType, setAlertType] = useState('Warning')
   const [alertExpiresAt, setAlertExpiresAt] = useState('')
-  const [alerts, setAlerts] = useState<ApiAlert[]>([])
+  const savedOfflinePack = readSavedOfflinePack()
+  const [alerts, setAlerts] = useState<ApiAlert[]>(savedOfflinePack.alerts || [])
   const [managedAlerts, setManagedAlerts] = useState<ManagedAlert[]>([])
   const [ownedListings, setOwnedListings] = useState<OwnedListing[]>([])
   const [ratings, setRatings] = useState<ApiRating[]>([])
-  const [apiShelters, setApiShelters] = useState<ApiShelter[]>([])
-  const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>([])
-  const [apiServices, setApiServices] = useState<ApiService[]>([])
+  const [apiShelters, setApiShelters] = useState<ApiShelter[]>(savedOfflinePack.shelters || [])
+  const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>(savedOfflinePack.accommodations || [])
+  const [apiServices, setApiServices] = useState<ApiService[]>(savedOfflinePack.services || [])
   const [publicResourceStates, setPublicResourceStates] = useState<PublicResourceLoadState>({
     shelters: { status: 'loading' },
     accommodations: { status: 'loading' },
@@ -547,6 +564,14 @@ export default function App() {
   const loadPublicResource = (resource: PublicResourceKey) => {
     setPublicResourceStates(current => ({ ...current, [resource]: { status: 'loading' } }))
     const fail = (error: unknown) => {
+      const hasCachedData = resource === 'shelters' ? apiShelters.length > 0
+        : resource === 'accommodations' ? apiAccommodations.length > 0
+          : resource === 'services' ? apiServices.length > 0
+            : alerts.length > 0
+      if (hasCachedData && (error instanceof TypeError || !navigator.onLine)) {
+        ready()
+        return
+      }
       const fallbacks: Record<PublicResourceKey, string> = {
         shelters: 'Could not load current shelters.',
         accommodations: 'Could not load current accommodations.',
@@ -945,21 +970,71 @@ export default function App() {
       notify('Emergency notification retry completed.')
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not retry this notification.'))
   }
+  const runOfflineResourceSearch = (query: string): AiResourceFinderResult => {
+    const normalized = query.trim().toLowerCase()
+    const womenRequested = /women|woman|female|women-safe|women only/.test(normalized)
+    const resources = [
+      ...apiShelters.filter(item => !womenRequested || Boolean(item.women_safe)).map(item => ({
+        listing_type: 'shelter', id: item.id, title: item.name, city: item.city, area: item.area,
+        availability: `${item.beds_available} beds available`, score: item.beds_available,
+        reasons: [Boolean(item.women_safe) ? 'women-safe' : 'cached public listing', 'last-known availability'],
+      })),
+      ...apiAccommodations.filter(item => !womenRequested || Boolean(item.women_only)).map(item => ({
+        listing_type: 'accommodation', id: item.id, title: `${item.area}, ${item.city}`, city: item.city, area: item.area,
+        availability: `${item.rooms_available} rooms available`, score: item.rooms_available,
+        reasons: [Boolean(item.women_only) ? 'women-only' : 'cached public listing', 'last-known availability'],
+      })),
+      ...apiServices.map(item => ({
+        listing_type: 'service', id: item.id, title: item.name, city: item.city, area: '',
+        availability: item.opening_hours || 'hours not provided', score: 1,
+        reasons: [item.category, 'cached public listing'],
+      })),
+    ]
+    const matches = resources.filter(item => `${item.title} ${item.city} ${item.area} ${item.reasons.join(' ')}`.toLowerCase().includes(normalized))
+    const recommendations = (matches.length ? matches : resources).slice(0, 6)
+    return {
+      query,
+      intent: 'offline keyword search',
+      summary: recommendations.length ? 'Showing cached resources. Availability is last-known until the next sync.' : 'No cached resources match this search.',
+      recommendations,
+      mode: 'offline-local-search',
+    }
+  }
   const runAiResourceSearch = (event: FormEvent) => {
     event.preventDefault()
     if (!aiQuery.trim()) return
+    if (!navigator.onLine) {
+      setAiSearchResult(runOfflineResourceSearch(aiQuery))
+      return
+    }
     setAiSearchBusy(true)
     void api.post<AiResourceFinderResult>('/api/ai/resource-finder', { query: aiQuery.trim() })
       .then(result => setAiSearchResult(result))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not run AI resource search.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setAiSearchResult(runOfflineResourceSearch(aiQuery))
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not run AI resource search.')
+      })
       .finally(() => setAiSearchBusy(false))
   }
   const runFirstAidLookup = (event: FormEvent) => {
     event.preventDefault()
+    if (!navigator.onLine) {
+      setFirstAidResult(getOfflineFirstAidResult(firstAidInput, language))
+      return
+    }
     setFirstAidBusy(true)
     void api.post<FirstAidResult>('/api/ai/first-aid', { situation: firstAidInput.trim(), language })
       .then(result => setFirstAidResult(result))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not load first-aid guidance.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setFirstAidResult(getOfflineFirstAidResult(firstAidInput, language))
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not load first-aid guidance.')
+      })
       .finally(() => setFirstAidBusy(false))
   }
   const submitSmsAssist = (event: FormEvent) => {
@@ -989,9 +1064,21 @@ export default function App() {
       .finally(() => setMissedCallBusy(false))
   }
   const loadAlertsSummary = () => {
+    if (!navigator.onLine) {
+      const counts = alerts.reduce<Record<string, number>>((result, alert) => ({ ...result, [alert.type]: (result[alert.type] || 0) + 1 }), {})
+      setAlertsSummary({ summary: 'Showing a local summary of cached alerts. Reconnect to refresh AI analysis.', counts_by_type: counts, categorised: [], mode: 'offline-local-summary' })
+      return
+    }
     void api.get<AlertsSummaryResult>(`/api/ai/alerts/summary?language=${encodeURIComponent(language)}`)
       .then(result => setAlertsSummary(result))
-      .catch(() => setAlertsSummary(null))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          const counts = alerts.reduce<Record<string, number>>((result, alert) => ({ ...result, [alert.type]: (result[alert.type] || 0) + 1 }), {})
+          setAlertsSummary({ summary: 'Showing a local summary of cached alerts. Reconnect to refresh AI analysis.', counts_by_type: counts, categorised: [], mode: 'offline-local-summary' })
+          return
+        }
+        setAlertsSummary(null)
+      })
   }
   const saveOfflinePack = () => {
     try {
@@ -1010,9 +1097,19 @@ export default function App() {
     }
   }
   const simplifyCachedText = (text: string) => {
+    if (!navigator.onLine) {
+      setSimplifiedText(`${text} ${t('Reconnect to access translated or AI-simplified text.')}`)
+      return
+    }
     void api.post<{ simplified: string; translated: string; note: string }>('/api/ai/simplify', { text, target_language: language })
       .then(result => setSimplifiedText(language === 'en' ? result.simplified : `${result.translated} (${result.note})`))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not simplify text.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setSimplifiedText(`${text} ${t('Reconnect to access translated or AI-simplified text.')}`)
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not simplify text.')
+      })
   }
   const submitResourceRequest = (event: FormEvent) => {
     event.preventDefault()

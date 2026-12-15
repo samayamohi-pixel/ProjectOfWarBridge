@@ -942,5 +942,6 @@
   "Missed-call callback reply": "Missed-call callback reply",
   "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.": "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.",
   "Loading sample data...": "Loading sample data...",
-  "Load sample AI data": "Load sample AI data"
+  "Load sample AI data": "Load sample AI data",
+  "Reconnect to access translated or AI-simplified text.": "Reconnect to access translated or AI-simplified text."
 }
