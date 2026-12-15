@@ -434,6 +434,11 @@ function saveOfflineRoleSnapshot(snapshot: OfflineRoleSnapshot) {
   }
 }
 
+function isBackendUnavailable(error: unknown) {
+  return error instanceof TypeError
+    || (error instanceof ApiError && [404, 502, 503, 504].includes(error.status))
+}
+
 export default function App() {
   const { language, setLanguage, t, formatDate, formatNumber, formatPhone } = useI18n()
   const [view, setView] = useState<View>('home')
@@ -877,7 +882,7 @@ export default function App() {
       .catch(error => {
         const cachedIdentity = readOfflineIdentity()
         const snapshot = readOfflineRoleSnapshot(cachedIdentity?.id)
-        if (!navigator.onLine && snapshot?.user && snapshot.user.id === cachedIdentity?.id) {
+        if ((!navigator.onLine || isBackendUnavailable(error)) && snapshot?.user && snapshot.user.id === cachedIdentity?.id) {
           const user = snapshot.user
           api.setAccountKey(`user:${user.id}`)
           setAuthUser(user)
@@ -1143,7 +1148,7 @@ export default function App() {
     void api.post<AiResourceFinderResult>('/api/ai/resource-finder', { query: aiQuery.trim() })
       .then(result => setAiSearchResult(result))
       .catch(error => {
-        if (error instanceof TypeError) {
+        if (isBackendUnavailable(error)) {
           setAiSearchResult(runOfflineResourceSearch(aiQuery))
           return
         }
@@ -1161,7 +1166,7 @@ export default function App() {
     void api.post<FirstAidResult>('/api/ai/first-aid', { situation: firstAidInput.trim(), language })
       .then(result => setFirstAidResult(result))
       .catch(error => {
-        if (error instanceof TypeError) {
+        if (isBackendUnavailable(error)) {
           setFirstAidResult(getOfflineFirstAidResult(firstAidInput, language))
           return
         }
@@ -1178,7 +1183,19 @@ export default function App() {
         setSmsResult(result)
         if (result.created_id && authUser) loadRoleData(authUser)
       })
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not process SMS request.'))
+      .catch(error => {
+        if (isBackendUnavailable(error)) {
+          setSmsResult({
+            raw_text: smsInput.trim(),
+            intent: 'offline-preview',
+            sms_reply: 'SMS processing needs the WarBridge backend. Reconnect to submit this request.',
+            extracted: { category: 'unknown', quantity: null, unit: null, city: null, urgency: 'unknown' },
+            created_id: null,
+          })
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not process SMS request.')
+      })
       .finally(() => setSmsBusy(false))
   }
   const submitMissedCall = (event: FormEvent) => {
@@ -1192,7 +1209,7 @@ export default function App() {
     }).then(result => {
       setMissedCallResult(result)
       notify('Missed-call information lookup completed.')
-    }).catch(error => notify(error instanceof Error ? error.message : 'Could not process missed-call request.'))
+    }).catch(error => notify(isBackendUnavailable(error) ? 'Missed-call lookup needs the WarBridge backend. Reconnect to try again.' : error instanceof Error ? error.message : 'Could not process missed-call request.'))
       .finally(() => setMissedCallBusy(false))
   }
   const loadAlertsSummary = () => {
@@ -1204,7 +1221,7 @@ export default function App() {
     void api.get<AlertsSummaryResult>(`/api/ai/alerts/summary?language=${encodeURIComponent(language)}`)
       .then(result => setAlertsSummary(result))
       .catch(error => {
-        if (error instanceof TypeError) {
+        if (isBackendUnavailable(error)) {
           const counts = alerts.reduce<Record<string, number>>((result, alert) => ({ ...result, [alert.type]: (result[alert.type] || 0) + 1 }), {})
           setAlertsSummary({ summary: 'Showing a local summary of cached alerts. Reconnect to refresh AI analysis.', counts_by_type: counts, categorised: [], mode: 'offline-local-summary' })
           return
@@ -1236,7 +1253,7 @@ export default function App() {
     void api.post<{ simplified: string; translated: string; note: string }>('/api/ai/simplify', { text, target_language: language })
       .then(result => setSimplifiedText(language === 'en' ? result.simplified : `${result.translated} (${result.note})`))
       .catch(error => {
-        if (error instanceof TypeError) {
+        if (isBackendUnavailable(error)) {
           setSimplifiedText(`${text} ${t('Reconnect to access translated or AI-simplified text.')}`)
           return
         }
