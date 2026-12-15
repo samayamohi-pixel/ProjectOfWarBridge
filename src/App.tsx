@@ -380,6 +380,60 @@ function readSavedOfflinePack() {
   }
 }
 
+const OFFLINE_ROLE_SNAPSHOT_KEY = 'warbridge_offline_role_snapshot_v1'
+
+type OfflineRoleSnapshot = {
+  user: AuthUser
+  requests: RequestItem[]
+  ratings: ApiRating[]
+  myResourceRequests: ResourceRequestItem[]
+  incomingResourceRequests: ResourceRequestItem[]
+  ownedListings: OwnedListing[]
+  managedAlerts: ManagedAlert[]
+  inventoryItems: InventoryItem[]
+  allocationData: { unmatched_requests: ResourceRequestItem[]; suggestions: AllocationSuggestion[]; allocations: AllocationRecord[] }
+  providerCapacity: ProviderCapacityAnalysis | null
+  myVerificationSummary: VerificationAiSummary | null
+  verifications: VerificationItem[]
+  auditEntries: AuditEntry[]
+  adminSos: RequestItem[]
+  adminReports: { id: number; listing_type: string; listing_id: number; reason: string; created_at: string }[]
+  pendingListings: { id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[]
+  blockedListings: { id: number; listing_type: string; label: string; owner_name: string; updated_at: string }[]
+  failedNotifications: FailedNotification[]
+  adminAnalytics: AdminAnalyticsState
+  adminIntelligence: AdminIntelligence | null
+  adminAnomalies: AnomalyReport | null
+  savedAt: string
+}
+
+function readOfflineIdentity(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem('warbridge_offline_identity_v1')
+    return raw ? JSON.parse(raw) as AuthUser : null
+  } catch {
+    return null
+  }
+}
+
+function readOfflineRoleSnapshot(userId: number | undefined): OfflineRoleSnapshot | null {
+  if (!userId) return null
+  try {
+    const raw = localStorage.getItem(`${OFFLINE_ROLE_SNAPSHOT_KEY}:${userId}`)
+    return raw ? JSON.parse(raw) as OfflineRoleSnapshot : null
+  } catch {
+    return null
+  }
+}
+
+function saveOfflineRoleSnapshot(snapshot: OfflineRoleSnapshot) {
+  try {
+    localStorage.setItem(`${OFFLINE_ROLE_SNAPSHOT_KEY}:${snapshot.user.id}`, JSON.stringify(snapshot))
+  } catch {
+    // Private browsing or storage limits must not break the online app.
+  }
+}
+
 export default function App() {
   const { language, setLanguage, t, formatDate, formatNumber, formatPhone } = useI18n()
   const [view, setView] = useState<View>('home')
@@ -815,12 +869,73 @@ export default function App() {
           return
         }
         api.setAccountKey(`user:${user.id}`)
+        try { localStorage.setItem('warbridge_offline_identity_v1', JSON.stringify(user)) } catch { /* optional cache */ }
         setAuthUser(user)
         setView(user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : user.role === 'ADMIN' ? 'admin' : 'displaced')
         loadRoleData(user)
       })
-      .catch(error => setAuthError(error instanceof Error ? error.message : 'Unable to restore your sign-in session.'))
+      .catch(error => {
+        const cachedIdentity = readOfflineIdentity()
+        const snapshot = readOfflineRoleSnapshot(cachedIdentity?.id)
+        if (!navigator.onLine && snapshot?.user && snapshot.user.id === cachedIdentity?.id) {
+          const user = snapshot.user
+          api.setAccountKey(`user:${user.id}`)
+          setAuthUser(user)
+          setView(user.role === 'NGO' ? 'ngo' : user.role === 'HOST' ? 'host' : user.role === 'ADMIN' ? 'admin' : 'displaced')
+          setRequests(snapshot.requests || [])
+          setRatings(snapshot.ratings || [])
+          setMyResourceRequests(snapshot.myResourceRequests || [])
+          setIncomingResourceRequests(snapshot.incomingResourceRequests || [])
+          setOwnedListings(snapshot.ownedListings || [])
+          setManagedAlerts(snapshot.managedAlerts || [])
+          setInventoryItems(snapshot.inventoryItems || [])
+          setAllocationData(snapshot.allocationData || { unmatched_requests: [], suggestions: [], allocations: [] })
+          setProviderCapacity(snapshot.providerCapacity || null)
+          setMyVerificationSummary(snapshot.myVerificationSummary || null)
+          setVerifications(snapshot.verifications || [])
+          setAuditEntries(snapshot.auditEntries || [])
+          setAdminSos(snapshot.adminSos || [])
+          setAdminReports(snapshot.adminReports || [])
+          setPendingListings(snapshot.pendingListings || [])
+          setBlockedListings(snapshot.blockedListings || [])
+          setFailedNotifications(snapshot.failedNotifications || [])
+          setAdminAnalytics(snapshot.adminAnalytics || { status: 'error', message: 'Offline snapshot' })
+          setAdminIntelligence(snapshot.adminIntelligence || null)
+          setAdminAnomalies(snapshot.adminAnomalies || null)
+          setRoleDataState({ status: 'ready' })
+          setToast('Offline read-only dashboard restored from this device.')
+          return
+        }
+        setAuthError(error instanceof Error ? error.message : 'Unable to restore your sign-in session.')
+      })
   }, [])
+  useEffect(() => {
+    if (!authUser || roleDataState.status !== 'ready') return
+    saveOfflineRoleSnapshot({
+      user: authUser,
+      requests,
+      ratings,
+      myResourceRequests,
+      incomingResourceRequests,
+      ownedListings,
+      managedAlerts,
+      inventoryItems,
+      allocationData,
+      providerCapacity,
+      myVerificationSummary,
+      verifications,
+      auditEntries,
+      adminSos,
+      adminReports,
+      pendingListings,
+      blockedListings,
+      failedNotifications,
+      adminAnalytics,
+      adminIntelligence,
+      adminAnomalies,
+      savedAt: new Date().toISOString(),
+    })
+  }, [authUser, roleDataState.status, requests, ratings, myResourceRequests, incomingResourceRequests, ownedListings, managedAlerts, inventoryItems, allocationData, providerCapacity, myVerificationSummary, verifications, auditEntries, adminSos, adminReports, pendingListings, blockedListings, failedNotifications, adminAnalytics, adminIntelligence, adminAnomalies])
   const previousLanguage = useRef(language)
   useEffect(() => {
     if (previousLanguage.current === language) return
@@ -2402,6 +2517,10 @@ export default function App() {
       {modal === 'settings' && <><h2 id="modal-title">{t("Account settings")}</h2><p className="modal-intro">{t("WarBridge brings communities together through human-led support.")}</p><article className="listing"><h3>{t("Region")}</h3><p>{t("India · Emergency numbers 112, 181 and 1098")}</p><h3>{t("Language")}</h3><p>{t(language === 'en' ? 'English' : language === 'hi' ? 'Hindi (draft)' : 'Arabic (draft)')}</p><h3>{t("Account")}</h3><p>{authUser ? `${authUser.name} · ${t(displayRoleName(authUser.role))}` : t("Public access")}</p></article>{authUser && <button className="outline-button" onClick={() => {
         void api.post('/api/auth/logout').finally(() => {
           api.setSessionToken(null)
+          try {
+            localStorage.removeItem('warbridge_offline_identity_v1')
+            if (authUser) localStorage.removeItem(`${OFFLINE_ROLE_SNAPSHOT_KEY}:${authUser.id}`)
+          } catch { /* optional cache cleanup */ }
           return api.resetCsrf()
         }).then(() => {
           setAuthUser(null)
