@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { api, ApiError } from './api'
 import { availableLanguages, useI18n } from './i18n'
+import { getOfflineFirstAidResult } from './offline/offlineContent'
 function matchesLocation(
   item: { city?: string | null; area?: string | null },
   query: string,
@@ -352,6 +353,9 @@ type FacilityReferralResult = {
   inter_facility_alternatives: { listing_type: string; id: number; title: string; city: string; availability: string; reasons: string[] }[]
   mode: string
 }
+function isOfflineQueued(value: unknown): value is { offlineQueued: true; operationId?: string } {
+  return Boolean(value && typeof value === 'object' && (value as { offlineQueued?: unknown }).offlineQueued === true)
+}
 const localDateTimeInput = (value: string | null) => {
   if (!value) return ''
   const date = new Date(value)
@@ -364,6 +368,21 @@ const displayRoleName = (role: AuthRole) => (
         : 'Administrator'
 )
 
+function readSavedOfflinePack() {
+  try {
+    const raw = localStorage.getItem('warbridge_offline_pack_v1')
+    return raw ? JSON.parse(raw) as {
+      savedAt?: string
+      shelters?: ApiShelter[]
+      accommodations?: ApiAccommodation[]
+      services?: ApiService[]
+      alerts?: ApiAlert[]
+    } : {}
+  } catch {
+    return {}
+  }
+}
+
 export default function App() {
   const { language, setLanguage, t, formatDate, formatNumber, formatPhone } = useI18n()
   const [view, setView] = useState<View>('home')
@@ -372,7 +391,7 @@ export default function App() {
   const [serviceProviderType, setServiceProviderType] = useState<(typeof serviceProviderTypes)[number]>('Accommodation Provider')
   const [modal, setModal] = useState<Modal>(null)
   const [toast, setToast] = useState('')
-  const [sosStatus, setSosStatus] = useState<'idle' | 'locating' | 'sending' | 'submitted'>('idle')
+  const [sosStatus, setSosStatus] = useState<'idle' | 'locating' | 'sending' | 'queued' | 'submitted'>('idle')
   const [sosLocationAvailable, setSosLocationAvailable] = useState(false)
   const [sosError, setSosError] = useState('')
   const [requests, setRequests] = useState<RequestItem[]>([])
@@ -387,13 +406,14 @@ export default function App() {
   const [alertTitle, setAlertTitle] = useState('')
   const [alertType, setAlertType] = useState('Warning')
   const [alertExpiresAt, setAlertExpiresAt] = useState('')
-  const [alerts, setAlerts] = useState<ApiAlert[]>([])
+  const savedOfflinePack = readSavedOfflinePack()
+  const [alerts, setAlerts] = useState<ApiAlert[]>(savedOfflinePack.alerts || [])
   const [managedAlerts, setManagedAlerts] = useState<ManagedAlert[]>([])
   const [ownedListings, setOwnedListings] = useState<OwnedListing[]>([])
   const [ratings, setRatings] = useState<ApiRating[]>([])
-  const [apiShelters, setApiShelters] = useState<ApiShelter[]>([])
-  const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>([])
-  const [apiServices, setApiServices] = useState<ApiService[]>([])
+  const [apiShelters, setApiShelters] = useState<ApiShelter[]>(savedOfflinePack.shelters || [])
+  const [apiAccommodations, setApiAccommodations] = useState<ApiAccommodation[]>(savedOfflinePack.accommodations || [])
+  const [apiServices, setApiServices] = useState<ApiService[]>(savedOfflinePack.services || [])
   const [publicResourceStates, setPublicResourceStates] = useState<PublicResourceLoadState>({
     shelters: { status: 'loading' },
     accommodations: { status: 'loading' },
@@ -840,11 +860,12 @@ export default function App() {
       }
 
       setSosStatus('sending')
-      await api.post('/api/sos', { location })
-      submitted = true
+      const result = await api.post('/api/sos', { location })
+      const queued = isOfflineQueued(result)
+      submitted = !queued
       setSosLocationAvailable(locationAvailable)
-      setSosStatus('submitted')
-      if (authUser) loadRoleData(authUser)
+      setSosStatus(queued ? 'queued' : 'submitted')
+      if (!queued && authUser) loadRoleData(authUser)
     } catch (error) {
       setSosStatus('idle')
       setSosError(error instanceof Error ? error.message : t('Could not submit the SOS request.'))
@@ -883,27 +904,43 @@ export default function App() {
     setView(authUser.role === 'DISPLACED' ? 'displaced' : authUser.role === 'HOST' ? 'host' : authUser.role === 'ADMIN' ? 'admin' : 'ngo')
   }
   const accept = (id: number) => {
-    void api.post(`/api/requests/${id}/accept`).then(() => {
+    void api.post(`/api/requests/${id}/accept`).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('Request saved on this device. It is waiting for a connection and is not accepted yet.')
+        return
+      }
       if (authUser) loadRoleData(authUser)
       notify('Request accepted.')
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not accept request.'))
   }
   const updateRequest = (id: number, action: 'reject' | 'complete' | 'cancel') => {
     const path = action === 'cancel' ? `/api/requests/${id}/cancel` : `/api/requests/${id}/${action}`
-    void api.post(path).then(() => {
+    void api.post(path).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('Request action saved on this device. It is waiting for a connection and is not confirmed yet.')
+        return
+      }
       if (authUser) loadRoleData(authUser)
       notify(`Request ${action === 'cancel' ? 'cancelled' : action === 'complete' ? 'completed' : 'rejected'}.`)
       setModal(null)
     }).catch(error => notify(error instanceof Error ? error.message : `Could not ${action} this request.`))
   }
   const claimSos = (id: number) => {
-    void api.post(`/api/sos/${id}/claim`).then(() => {
+    void api.post(`/api/sos/${id}/claim`).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('SOS claim saved on this device. It is waiting for a connection; contact details are not available yet.')
+        return
+      }
       if (authUser) loadRoleData(authUser)
       notify('SOS claimed. Contact details are now available to your Resource Provider account.')
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not claim this SOS.'))
   }
   const updateSos = (id: number, action: 'escalate' | 'resolve') => {
-    void api.post(`/api/sos/${id}/${action}`).then(() => {
+    void api.post(`/api/sos/${id}/${action}`).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('SOS action saved on this device. It is waiting for a connection and is not confirmed yet.')
+        return
+      }
       if (authUser) loadRoleData(authUser)
       notify(action === 'resolve' ? 'SOS marked resolved.' : 'SOS escalated for administrator review.')
       setModal(null)
@@ -945,21 +982,71 @@ export default function App() {
       notify('Emergency notification retry completed.')
     }).catch(error => notify(error instanceof Error ? error.message : 'Could not retry this notification.'))
   }
+  const runOfflineResourceSearch = (query: string): AiResourceFinderResult => {
+    const normalized = query.trim().toLowerCase()
+    const womenRequested = /women|woman|female|women-safe|women only/.test(normalized)
+    const resources = [
+      ...apiShelters.filter(item => !womenRequested || Boolean(item.women_safe)).map(item => ({
+        listing_type: 'shelter', id: item.id, title: item.name, city: item.city, area: item.area,
+        availability: `${item.beds_available} beds available`, score: item.beds_available,
+        reasons: [Boolean(item.women_safe) ? 'women-safe' : 'cached public listing', 'last-known availability'],
+      })),
+      ...apiAccommodations.filter(item => !womenRequested || Boolean(item.women_only)).map(item => ({
+        listing_type: 'accommodation', id: item.id, title: `${item.area}, ${item.city}`, city: item.city, area: item.area,
+        availability: `${item.rooms_available} rooms available`, score: item.rooms_available,
+        reasons: [Boolean(item.women_only) ? 'women-only' : 'cached public listing', 'last-known availability'],
+      })),
+      ...apiServices.map(item => ({
+        listing_type: 'service', id: item.id, title: item.name, city: item.city, area: '',
+        availability: item.opening_hours || 'hours not provided', score: 1,
+        reasons: [item.category, 'cached public listing'],
+      })),
+    ]
+    const matches = resources.filter(item => `${item.title} ${item.city} ${item.area} ${item.reasons.join(' ')}`.toLowerCase().includes(normalized))
+    const recommendations = (matches.length ? matches : resources).slice(0, 6)
+    return {
+      query,
+      intent: 'offline keyword search',
+      summary: recommendations.length ? 'Showing cached resources. Availability is last-known until the next sync.' : 'No cached resources match this search.',
+      recommendations,
+      mode: 'offline-local-search',
+    }
+  }
   const runAiResourceSearch = (event: FormEvent) => {
     event.preventDefault()
     if (!aiQuery.trim()) return
+    if (!navigator.onLine) {
+      setAiSearchResult(runOfflineResourceSearch(aiQuery))
+      return
+    }
     setAiSearchBusy(true)
     void api.post<AiResourceFinderResult>('/api/ai/resource-finder', { query: aiQuery.trim() })
       .then(result => setAiSearchResult(result))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not run AI resource search.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setAiSearchResult(runOfflineResourceSearch(aiQuery))
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not run AI resource search.')
+      })
       .finally(() => setAiSearchBusy(false))
   }
   const runFirstAidLookup = (event: FormEvent) => {
     event.preventDefault()
+    if (!navigator.onLine) {
+      setFirstAidResult(getOfflineFirstAidResult(firstAidInput, language))
+      return
+    }
     setFirstAidBusy(true)
     void api.post<FirstAidResult>('/api/ai/first-aid', { situation: firstAidInput.trim(), language })
       .then(result => setFirstAidResult(result))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not load first-aid guidance.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setFirstAidResult(getOfflineFirstAidResult(firstAidInput, language))
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not load first-aid guidance.')
+      })
       .finally(() => setFirstAidBusy(false))
   }
   const submitSmsAssist = (event: FormEvent) => {
@@ -989,9 +1076,21 @@ export default function App() {
       .finally(() => setMissedCallBusy(false))
   }
   const loadAlertsSummary = () => {
+    if (!navigator.onLine) {
+      const counts = alerts.reduce<Record<string, number>>((result, alert) => ({ ...result, [alert.type]: (result[alert.type] || 0) + 1 }), {})
+      setAlertsSummary({ summary: 'Showing a local summary of cached alerts. Reconnect to refresh AI analysis.', counts_by_type: counts, categorised: [], mode: 'offline-local-summary' })
+      return
+    }
     void api.get<AlertsSummaryResult>(`/api/ai/alerts/summary?language=${encodeURIComponent(language)}`)
       .then(result => setAlertsSummary(result))
-      .catch(() => setAlertsSummary(null))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          const counts = alerts.reduce<Record<string, number>>((result, alert) => ({ ...result, [alert.type]: (result[alert.type] || 0) + 1 }), {})
+          setAlertsSummary({ summary: 'Showing a local summary of cached alerts. Reconnect to refresh AI analysis.', counts_by_type: counts, categorised: [], mode: 'offline-local-summary' })
+          return
+        }
+        setAlertsSummary(null)
+      })
   }
   const saveOfflinePack = () => {
     try {
@@ -1010,9 +1109,19 @@ export default function App() {
     }
   }
   const simplifyCachedText = (text: string) => {
+    if (!navigator.onLine) {
+      setSimplifiedText(`${text} ${t('Reconnect to access translated or AI-simplified text.')}`)
+      return
+    }
     void api.post<{ simplified: string; translated: string; note: string }>('/api/ai/simplify', { text, target_language: language })
       .then(result => setSimplifiedText(language === 'en' ? result.simplified : `${result.translated} (${result.note})`))
-      .catch(error => notify(error instanceof Error ? error.message : 'Could not simplify text.'))
+      .catch(error => {
+        if (error instanceof TypeError) {
+          setSimplifiedText(`${text} ${t('Reconnect to access translated or AI-simplified text.')}`)
+          return
+        }
+        notify(error instanceof Error ? error.message : 'Could not simplify text.')
+      })
   }
   const submitResourceRequest = (event: FormEvent) => {
     event.preventDefault()
@@ -1020,7 +1129,11 @@ export default function App() {
     void api.post('/api/resource-requests', {
       raw_text: resourceRequestText.trim(),
       city: resourceRequestCity.trim() || undefined,
-    }).then(() => {
+    }).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('Request saved on this device. It is waiting for a connection and is not confirmed yet.')
+        return
+      }
       setResourceRequestText('')
       setResourceRequestCity('')
       notify('Resource request analyzed and submitted.')
@@ -1029,7 +1142,11 @@ export default function App() {
   }
   const cancelResourceRequest = (id: number) => {
     void api.post(`/api/resource-requests/${id}/cancel`)
-      .then(() => {
+      .then(result => {
+        if (isOfflineQueued(result)) {
+          notify('Request action saved on this device. It is waiting for a connection and is not confirmed yet.')
+          return
+        }
         notify('Resource request cancelled.')
         if (authUser) loadRoleData(authUser)
       })
@@ -1045,7 +1162,11 @@ export default function App() {
       available_quantity: Number(invQty),
       low_stock_threshold: Number(invThreshold),
       city: invCity.trim() || undefined,
-    }).then(() => {
+    }).then(result => {
+      if (isOfflineQueued(result)) {
+        notify('Request action saved on this device. It is waiting for a connection and is not confirmed yet.')
+        return
+      }
       setInvName('')
       notify('Inventory item added.')
       if (authUser) loadRoleData(authUser)
@@ -1505,7 +1626,9 @@ export default function App() {
     if (state.status === 'error') {
       return <div className="resource-load-error" role="alert"><p>{state.message}</p><button className="outline-button" onClick={() => loadPublicResource(resource)}>{t("Try again")}</button></div>
     }
-    return null
+    return !navigator.onLine && offlinePackSavedAt
+      ? <p className="resource-limitation" role="status">{t('Offline data from {date}. Availability may have changed; reconnect to refresh.', { date: formatDate(offlinePackSavedAt, true) })}</p>
+      : null
   }
   const renderRoleDataState = () => {
     if (roleDataState.status === 'loading') {
@@ -1890,11 +2013,12 @@ export default function App() {
               aria-busy={sosStatus === 'locating' || sosStatus === 'sending'}
             >
               <Icon name="alert" size={20}/>
-              {t(sosStatus === 'locating' ? 'Getting location...' : sosStatus === 'sending' ? 'Sending SOS...' : sosStatus === 'submitted' ? 'SOS submitted' : 'Emergency SOS')}
+              {t(sosStatus === 'locating' ? 'Getting location...' : sosStatus === 'sending' ? 'Sending SOS...' : sosStatus === 'queued' ? 'SOS saved offline' : sosStatus === 'submitted' ? 'SOS submitted' : 'Emergency SOS')}
             </button>
           </div>
           <p className="hero-safety-note">{t("WarBridge is not an emergency service. Contact local emergency services when appropriate.")}</p>
           {(sosStatus === 'locating' || sosStatus === 'sending') && <p className="sos-feedback" role="status">{t(sosStatus === 'locating' ? 'Getting your location to send the request...' : 'Sending your SOS request to WarBridge...')}</p>}
+          {sosStatus === 'queued' && <p className="sos-feedback" role="status">{t('SOS saved on this device. It has not been delivered or seen by responders. Keep this app and reconnect to synchronize it.')}</p>}
           {sosStatus === 'submitted' && <p className="sos-feedback" role="status">{t(sosLocationAvailable ? 'SOS request submitted to WarBridge with your location. Emergency services have not been contacted.' : 'SOS request submitted to WarBridge. Your location was unavailable. Emergency services have not been contacted.')}</p>}
           {sosError && <p className="sos-feedback sos-feedback-error" role="alert">{t('SOS could not be submitted. You can try again or contact local emergency services when appropriate.')} {' '}{sosError}</p>}
         </div>
@@ -2152,10 +2276,10 @@ export default function App() {
         </div>}
         <div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}><Icon name="shield" size={15}/> {' '}{t("Women-safe")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingShelters.map(s => <article className="listing" key={s.id}><div className="listing-top"><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified Resource Provider")}</span><span className="rating"><Icon name="star" size={12}/> {Number(s.rating).toFixed(1)} {' '}{t("(")}{s.rating_count}{t(")")}</span></div><h3>{s.name}</h3><p><Icon name="pin" size={13}/> {s.area}{t(",")}{' '}{s.city}</p><div className="listing-bottom"><span><b>{s.beds_available} {' '}{t("beds available")}</b>{Boolean(s.women_safe) && ' · Women-safe'}</span><button className="primary purple-button" disabled={requested.includes(s.name)} onClick={() => {
         void api.post('/api/requests', { shelter_id: s.id })
-          .then(() => { setRequested(items => [...items, s.name]); notify('Help request submitted for review.') })
+          .then(result => { if (isOfflineQueued(result)) { notify('Request saved on this device. It is waiting for a connection and is not confirmed yet.'); return }; setRequested(items => [...items, s.name]); notify('Help request submitted for review.') })
           .catch(error => notify(error instanceof Error ? error.message : 'Sign in as a civilian before requesting help.'))
       }}>{requested.includes(s.name) ? t("Requested") : t("Request help")}<Icon name="arrow" size={13}/></button></div><small>{t("Exact address is shared only after acceptance. Listing updated")}{' '}{formatDate(s.updated_at, true)}{t(".")}</small></article>)}{publicResourceStatus === 'ready' && matchingShelters.length === 0 && <p className="empty-state">{t("No verified shelters are currently listed.")}</p>}</div></>}
-      {modal === 'accommodations' && <><h2 id="modal-title">{t("Accommodations")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a Service Provider accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}>{t("Women-only")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingAccommodations.map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified Accommodation Provider")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(() => { setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a civilian before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{publicResourceStatus === 'ready' && matchingAccommodations.length === 0 && <p className="empty-state">{city.trim() ? t("No accommodations found for this location.") : t("No verified accommodations are currently available.")} </p>}</div></>}
+      {modal === 'accommodations' && <><h2 id="modal-title">{t("Accommodations")}</h2><p className="modal-intro">{t("Only administrator-approved stays with available rooms are shown. Addresses stay private until a Service Provider accepts your request.")}</p><div className="filters"><label><Icon name="search" size={16}/><input aria-label={t("Search by city...")} placeholder={t("Search by city...")} value={city} onChange={event => setCity(event.target.value)}/></label><button className={womenOnly ? 'filter active-filter' : 'filter'} onClick={() => setWomenOnly(!womenOnly)} aria-pressed={womenOnly}>{t("Women-only")}</button></div><p className="resource-limitation">{t("Search uses the city and area text supplied for each listing. Coordinates are not available for distance or map matching.")}</p><div className="listing-list">{renderPublicResourceState()}{publicResourceStatus === 'ready' && matchingAccommodations.map(item => <article className="listing" key={item.id}><span className="verified-tag"><Icon name="shield" size={13}/> {' '}{t("Verified Accommodation Provider")}</span><h3>{item.area}{t(",")}{' '}{item.city}</h3><p>{formatNumber(item.rooms_available)} {' '}{t("rooms available")}{Boolean(item.women_only) ? t(" · Women-only") : ''}</p>{item.description && <p>{item.description}</p>}<button className="primary purple-button" disabled={requested.includes(`accommodation-${item.id}`)} onClick={() => { void api.post('/api/requests', { type: 'accommodation', accommodation_id: item.id }).then(result => { if (isOfflineQueued(result)) { notify('Request saved on this device. It is waiting for a connection and is not confirmed yet.'); return }; setRequested(items => [...items, `accommodation-${item.id}`]); if (authUser) loadRoleData(authUser); notify('Help request submitted for review.') }).catch(error => notify(error instanceof Error ? error.message : 'Sign in as a civilian before requesting a stay.')) }}>{t("Request stay")}{' '}<Icon name="arrow" size={13}/></button><small>{t("Updated")}{' '}{formatDate(item.updated_at, true)}</small></article>)}{publicResourceStatus === 'ready' && matchingAccommodations.length === 0 && <p className="empty-state">{city.trim() ? t("No accommodations found for this location.") : t("No verified accommodations are currently available.")} </p>}</div></>}
       {modal === 'alerts' && <><h2 id="modal-title">{t("Community alerts")}</h2><p className="modal-intro">{t("Current updates published by verified partners.")}</p>
         <div className="button-row"><button type="button" className="outline-button" onClick={loadAlertsSummary}>{t("AI alert summary")}</button><button type="button" className="outline-button" onClick={saveOfflinePack}>{t("Save offline pack")}</button></div>
         {alertsSummary && <div className="surface ai-result-box"><strong>{t("AI crisis alert summary")}</strong><p>{alertsSummary.summary}</p></div>}

@@ -942,5 +942,13 @@
   "Missed-call callback reply": "Missed-call callback reply",
   "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.": "The backend stores Resource Provider accounts as NGO and Service Provider accounts as HOST (including your selected provider type). Partner verification documents are submitted from your dashboard after registration.",
   "Loading sample data...": "Loading sample data...",
-  "Load sample AI data": "Load sample AI data"
+  "Load sample AI data": "Load sample AI data",
+  "Reconnect to access translated or AI-simplified text.": "Reconnect to access translated or AI-simplified text.",
+  "Offline data from {date}. Availability may have changed; reconnect to refresh.": "Offline data from {date}. Availability may have changed; reconnect to refresh.",
+  "SOS saved offline": "SOS saved offline",
+  "SOS saved on this device. It has not been delivered or seen by responders. Keep this app and reconnect to synchronize it.": "SOS saved on this device. It has not been delivered or seen by responders. Keep this app and reconnect to synchronize it.",
+  "Request saved on this device. It is waiting for a connection and is not accepted yet.": "Request saved on this device. It is waiting for a connection and is not accepted yet.",
+  "Request action saved on this device. It is waiting for a connection and is not confirmed yet.": "Request action saved on this device. It is waiting for a connection and is not confirmed yet.",
+  "SOS claim saved on this device. It is waiting for a connection; contact details are not available yet.": "SOS claim saved on this device. It is waiting for a connection; contact details are not available yet.",
+  "SOS action saved on this device. It is waiting for a connection and is not confirmed yet.": "SOS action saved on this device. It is waiting for a connection and is not confirmed yet."
 }

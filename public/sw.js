@@ -1,8 +1,12 @@
-const CACHE_NAME = 'warbridge-shell-v2';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/warbridge-icon.svg', '/favicon.png'];
+const CACHE_NAME = 'warbridge-shell-v3';
+const APP_SHELL = ['/', '/manifest.webmanifest', '/warbridge-icon.svg', '/favicon.png', '/warbridge-camp.png'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE_NAME).then(async cache => {
+    await Promise.all(APP_SHELL.map(async asset => {
+      try { await cache.add(asset); } catch { /* Keep the worker installable if one optional asset is unavailable. */ }
+    }));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -29,5 +33,5 @@ self.addEventListener('fetch', event => {
   event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
     if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone()));
     return response;
-  }).catch(() => cached)));
+  }).catch(() => cached || new Response('', { status: 503, statusText: 'Offline', headers: { 'Content-Type': 'text/plain' } })));
 });
