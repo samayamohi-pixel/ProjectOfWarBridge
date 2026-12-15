@@ -10,6 +10,8 @@ import {
 } from './offlineStore';
 
 const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+type SyncResult = { pending: number; submitted: number };
+let activeSync: Promise<SyncResult> | null = null;
 
 function getSessionToken(): string | null {
   try { return window.sessionStorage.getItem('warbridge_session_token'); } catch { return null; }
@@ -40,13 +42,13 @@ export async function retryAllPendingOperations(): Promise<{ pending: number; su
   return synchronizePendingOperations(true);
 }
 
-export async function synchronizePendingOperations(force = false): Promise<{ pending: number; submitted: number }> {
-  if (!force && !navigator.onLine) {
+async function synchronizePendingOperationsInternal(force = false): Promise<SyncResult> {
+  if (!navigator.onLine) {
     const operations = await getOperations();
     return { pending: operations.filter(item => item.status !== 'submitted').length, submitted: 0 };
   }
 
-  const operations = await getOperations();
+  const operations = (await getOperations()).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   let submitted = 0;
   const csrf = await ensureCsrf();
   const token = getSessionToken();
@@ -104,6 +106,8 @@ export async function synchronizePendingOperations(force = false): Promise<{ pen
       operation.lastError = error instanceof Error ? error.message : 'Network interrupted';
       operation.updatedAt = new Date().toISOString();
       await updateOperation(operation);
+      // Leave the rest of the queue untouched when connectivity drops.
+      if (!navigator.onLine || error instanceof TypeError || (typeof DOMException !== 'undefined' && error instanceof DOMException)) break;
     }
   }
 
@@ -113,6 +117,14 @@ export async function synchronizePendingOperations(force = false): Promise<{ pen
 
   const remaining = await getOperations(getActiveAccountKey());
   return { pending: remaining.filter(item => item.status !== 'submitted').length, submitted };
+}
+
+export async function synchronizePendingOperations(force = false): Promise<SyncResult> {
+  if (activeSync) return activeSync;
+  activeSync = synchronizePendingOperationsInternal(force).finally(() => {
+    activeSync = null;
+  });
+  return activeSync;
 }
 
 export async function getOfflineSyncSummary() {

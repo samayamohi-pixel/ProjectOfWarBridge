@@ -10,6 +10,7 @@ export default function OfflineStatus() {
   const [operations, setOperations] = useState<Awaited<ReturnType<typeof getOperations>>>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const refresh = async () => {
     try {
@@ -41,23 +42,32 @@ export default function OfflineStatus() {
     const handleOnline = () => { setOnline(true); void retryAllPendingOperations().finally(refresh); };
     const handleOffline = () => setOnline(false);
     const handleSync = () => void refresh();
+    const handleQueued = () => {
+      setNotice('Saved on this device. It will sync when you are online.');
+      void refresh();
+    };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('warbridge:offline-sync-updated', handleSync);
+    window.addEventListener('warbridge:offline-operation-saved', handleQueued);
     const timer = window.setInterval(() => void refresh(), 30000);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('warbridge:offline-sync-updated', handleSync);
+      window.removeEventListener('warbridge:offline-operation-saved', handleQueued);
       window.clearInterval(timer);
     };
   }, []);
 
   const manualSync = async () => {
     setBusy(true);
-    await retryAllPendingOperations();
-    await refresh();
-    setBusy(false);
+    try {
+      await retryAllPendingOperations();
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const discard = async (id: string) => {
@@ -75,6 +85,7 @@ export default function OfflineStatus() {
         <strong>Synchronization</strong>
         <button type="button" className="outline-button" disabled={busy || !online} onClick={() => void manualSync()}>{busy ? 'Syncing…' : 'Retry Sync'}</button>
       </div>
+      {notice && <p className="offline-notice" role="status">{notice}</p>}
       <p>{pending} record(s) pending. Last successful sync: {lastSync ? new Date(lastSync).toLocaleString() : 'Never'}.</p>
       {operations.length === 0 ? <p className="offline-empty">No saved offline operations.</p> : <div className="offline-operation-list">
         {operations.map(operation => <article className="offline-operation" key={operation.id}>
