@@ -56,6 +56,12 @@ Displaced people, hosts, and NGOs can register through the sign-in form. Host an
 
 Mutating API requests require the CSRF token from `GET /api/csrf`.
 
+## Offline-first behavior
+
+The frontend is an offline-first PWA after its first successful online load. The service worker caches the app shell, while the browser's IndexedDB `records` store caches the latest successful public shelters, accommodations, services, and alerts responses. When the network is unavailable, those resource screens read the last cached response instead of showing an empty result; the existing IndexedDB operation queue stores supported mutations and retries them after connectivity returns.
+
+Cached resource data is not live data. The UI should continue to show the offline state and users should treat availability as last-known information until the next successful sync. An offline SOS or support request is only queued locally and must not be described as delivered until the backend confirms receipt. The offline cache is device-local and is not a replacement for the production PostgreSQL database or provider notification channels.
+
 ## Production
 
 Production startup requires a private, randomly generated `SECRET_KEY` of at least 32 characters, `HTTPS_ONLY=1`, and a PostgreSQL URL. SQLite is rejected outside development/test. Session cookies are secure outside development/test. Run behind HTTPS termination with Gunicorn; do not use `python app.py` in production. If a trusted reverse proxy forwards client IP headers, set `TRUSTED_PROXY_COUNT` to the exact number of trusted proxy hops; forwarded headers are not trusted by default. Do not copy secrets into shell history, documentation, build logs, or this repository.

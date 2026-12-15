@@ -1,5 +1,5 @@
 import { joinApiUrl, resolveApiBaseUrl } from './apiBaseUrl'
-import { createOperationId, getActiveAccountKey, saveOperation, setActiveAccountKey } from './offline/offlineStore'
+import { createOperationId, getActiveAccountKey, getCachedRecord, saveCachedRecord, saveOperation, setActiveAccountKey } from './offline/offlineStore'
 
 let csrfToken: string | null = null
 let sessionToken: string | null = (() => {
@@ -42,6 +42,13 @@ function isNetworkFailure(error: unknown) {
   return error instanceof TypeError || (typeof DOMException !== 'undefined' && error instanceof DOMException)
 }
 
+const OFFLINE_READ_CACHE_KEYS: Record<string, string> = {
+  '/api/public/shelters': 'public:shelters',
+  '/api/public/accommodations': 'public:accommodations',
+  '/api/public/services': 'public:services',
+  '/api/public/alerts': 'public:alerts',
+}
+
 function isSafeOfflineMutation(path: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE') {
   if (path.startsWith('/api/auth/') || path.startsWith('/api/admin/') || path.startsWith('/api/ai/')) return false
   if (path === '/api/sms/incoming' || path === '/api/missed-call/incoming') return false
@@ -79,8 +86,24 @@ async function queueMutation(method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: 
 
 export const api = {
   async get<T>(path: string): Promise<T> {
-    const response = await fetch(apiUrl(path), { credentials: 'include', headers: authHeaders() })
-    return readResponse(response) as Promise<T>
+    const cacheKey = OFFLINE_READ_CACHE_KEYS[path]
+    if (!navigator.onLine && cacheKey) {
+      const cached = await getCachedRecord<T>(cacheKey).catch(() => undefined)
+      if (cached) return cached.value
+    }
+
+    try {
+      const response = await fetch(apiUrl(path), { credentials: 'include', headers: authHeaders() })
+      const data = await readResponse(response) as T
+      if (cacheKey) await saveCachedRecord(cacheKey, data).catch(() => undefined)
+      return data
+    } catch (error) {
+      if (cacheKey && isNetworkFailure(error)) {
+        const cached = await getCachedRecord<T>(cacheKey).catch(() => undefined)
+        if (cached) return cached.value
+      }
+      throw error
+    }
   },
   async post<T = unknown>(path: string, body: Record<string, unknown> = {}): Promise<T> {
     if (!navigator.onLine) return queueMutation('POST', path, body) as Promise<T>

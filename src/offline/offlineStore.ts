@@ -19,6 +19,12 @@ export type OfflineOperation = {
   expectedServerVersion?: string;
 };
 
+export type CachedOfflineRecord<T = unknown> = {
+  key: string;
+  value: T;
+  savedAt: string;
+};
+
 let activeAccountKey = (() => {
   try {
     return window.localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)?.trim() || 'anonymous';
@@ -115,6 +121,18 @@ export async function getMeta<T = unknown>(key: string): Promise<T | undefined> 
     request.onsuccess = () => resolve(request.result ? request.result.value as T : undefined);
     request.onerror = () => reject(request.error);
   });
+}
+
+export async function saveCachedRecord<T>(key: string, value: T): Promise<void> {
+  await transact('records', 'readwrite', store => store.put({
+    key,
+    value,
+    savedAt: new Date().toISOString(),
+  } satisfies CachedOfflineRecord<T>));
+}
+
+export async function getCachedRecord<T>(key: string): Promise<CachedOfflineRecord<T> | undefined> {
+  return transact<CachedOfflineRecord<T> | undefined>('records', 'readonly', store => store.get(key));
 }
 
 export async function clearAccountData(accountKey: string): Promise<void> {
