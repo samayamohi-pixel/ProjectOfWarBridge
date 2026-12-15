@@ -1,4 +1,4 @@
-const CACHE_NAME = 'warbridge-shell-v5';
+const CACHE_NAME = 'warbridge-shell-v6';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/warbridge-icon.svg', '/favicon.png'];
 
 async function cacheResponse(request, response) {
